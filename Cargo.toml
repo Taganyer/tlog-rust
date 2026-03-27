@@ -1,0 +1,23 @@
+[package]
+name = "tlog-rust"
+version = "0.1.0"
+edition = "2024"
+description = "A high-performance, thread-safe logging library for Rust"
+license = "MIT"
+keywords = ["logging", "log", "logger"]
+categories = ["logging"]
+
+[dependencies]
+properties = "0.1"
+chrono = { version = "0.4", features = ["serde"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_yaml = "0.9"
+parking_lot = "0.12"
+thiserror = "1.0"
+tokio = { version = "1", features = ["full"], optional = true }
+
+[features]
+default = []
+tcp-server = ["tokio"]
+
+[dev-dependencies]

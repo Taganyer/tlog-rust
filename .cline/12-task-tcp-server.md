@@ -8,17 +8,20 @@
 
 ### 必须完成：
 1. ✅ **基于tokio实现异步TCP服务器**（必选依赖，项目必须带tokio）
-2. ✅ 支持绑定指定地址端口
-3. ✅ 支持多个客户端并发连接
-4. ✅ 接收TcpAppender发送的**二进制序列化LogRecord**
-5. ✅ 反序列化得到完整LogRecord
-6. ✅ 将整条LogRecord交给配置好的Appender处理
-7. ✅ **只支持配置已存在的Appender转发，不单独支持滚动文件配置**
-8. ✅ 必须支持Graceful shutdown优雅关闭
-9. ✅ 关闭前flush所有Appender
-10. ✅ 线程安全
-11. ✅ 编译通过
-12. ✅ 集成测试
+2. ✅ 支持配置多个命名TcpServer（同原C，可以配置多个服务器绑定不同端口）
+3. ✅ 每个server指定一个已存在的Appender转发日志
+4. ✅ 支持绑定指定地址端口
+5. ✅ 支持多个客户端并发连接
+6. ✅ 接收TcpAppender发送的**二进制序列化LogRecord**
+7. ✅ 反序列化得到完整LogRecord
+8. ✅ 将整条LogRecord交给配置好的Appender处理
+9. ✅ **只支持配置已存在的Appender转发，不单独支持滚动文件配置**
+10. ✅ 客户端连接接受后，立即shutdown write，TCP服务器只接收不发送，节省资源避免阻塞
+11. ✅ 必须支持Graceful shutdown优雅关闭
+12. ✅ 关闭前flush所有Appender
+13. ✅ 线程安全
+14. ✅ 编译通过
+15. ✅ 集成测试
 
 ### 设计说明：
 - TCP Server接收的就是完整序列化LogRecord二进制，不需要按行分割
@@ -52,6 +55,7 @@
 - **始终在端口监听**，接受新连接不停止
 - 绑定端口时必须设置 `SO_REUSEADDR` 地址重用，快速重启不需要等待TIME_WAIT
 - 接受多个客户端连接，每个连接单独处理
+- **客户端连接接受后，立即shutdown write**，TCP服务器只接收不发送，节省资源避免阻塞
 - 读取完整二进制LogRecord，反序列化
 - 将整条LogRecord转发给配置的Appender
 - **客户端异常断开处理：**
@@ -61,11 +65,40 @@
 - TCPServer本身不管理输出，只负责接收和转发
 - 优雅关闭：关闭时调用LogManager::flush_all()然后退出
 
-## 配置示例：
-```toml
-# 在tlog配置中：
-tcp_server.bind = "0.0.0.0:9999"
-tcp_server.appender = "my_rolling_file"  # 使用已存在的appender
+## 配置格式（完全对齐原C版本）
+properties格式示例：
+```properties
+# 格式：tlog.server.{server_name}=tlog::TcpServer {appender_name}
+# appender_name: 指定接收到的日志输出到哪个已配置的Appender
+tlog.server.server1=tlog::TcpServer appender1
+# 绑定的本地地址和端口
+tlog.server.server1.local=0.0.0.0:9999
+# 接收缓冲区大小
+tlog.server.server1.FixedBufferSize=1M
+```
+
+yaml格式示例：
+```yaml
+server:
+  server1:
+    appender: appender1
+    local: 0.0.0.0:9999
+    fixed_buffer_size: 1M
+```
+
+完整示例对齐原C：
+```properties
+tlog.server.server1=tlog::TcpServer appender1
+tlog.server.server1.local=127.0.0.1:8099
+tlog.server.server1.FixedBufferSize=1M
+tlog.appender.appender1=tlog::RollingFileAppender
+tlog.appender.appender1.MaxFileSize=3MB
+tlog.appender.appender1.MaxBackupIndex=2
+tlog.appender.appender1.File=tlog_server.log
+tlog.appender.appender1.Threshold=ERROR
+tlog.appender.appender1.layout=tlog::PatternLayout
+tlog.appender.appender1.layout.ConversionPattern=%d{%Y-%m-%d %H:%M:%S.%Q} [%T] %-5p %.16c - %m%n
+tlog.appender.appender1.FixedBufferSize=1K
 ```
 
 ## 模块结构

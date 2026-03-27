@@ -1,126 +1,210 @@
 # Task 10: 配置文件解析
 
 ## 任务目标
-实现配置文件解析，支持properties和yaml两种格式，从配置文件构建完整的Config对象。
+完整解析原C版本tlog风格properties配置文件，支持所有原配置语法，生成配置结构供LogManager初始化组件。
 
 ## 约束与验收标准
 
 ### 必须完成：
-1. ✅ 支持properties格式解析（使用properties crate）
-2. ✅ 支持yaml格式解析（使用serde_yaml）
-3. ✅ 解析根日志器配置
-4. ✅ 解析命名日志器配置
-5. ✅ 解析所有Appender配置
-6. ✅ 解析全局线程配置
-7. ✅ 正确解析尺寸单位（K/M）
-8. ✅ 错误处理，提供清晰的错误信息
-9. ✅ **优化：只创建被Logger实际引用的Appender，配置里声明但没用到的Appender不创建**
-10. ✅ 编译通过
-11. ✅ 单元测试
+1. ✅ 完全遵循原C版本 `tlog` properties配置语法格式
+2. ✅ 支持根日志器配置 `tlog.rootLogger`
+3. ✅ 支持命名日志器配置 `tlog.logger.{name}`
+4. ✅ 支持additivity配置 `tlog.additivity.{name}=false/true`
+5. ✅ 支持Appender配置 `tlog.appender.{name}=type [param]...`
+6. ✅ 支持Appender属性 `tlog.appender.{name}.{key}=value`
+7. ✅ 支持layout属性 `tlog.appender.{name}.layout.{key}=value`
+8. ✅ 支持TCP Server配置 `tlog.server.{name}=tlog::TcpServer {appender}`
+9. ✅ 支持Server属性 `tlog.server.{name}.{key}=value`
+10. ✅ 支持全局配置 `tlog.thread.flush_time`
+11. ✅ 支持K/M/G大小单位解析（如 `4K` → 4096 字节，`1M` → 1MiB）
+12. ✅ 支持ms/s时间单位解析（如 `500ms` → 500毫秒，`1s` → 1秒）
+13. ✅ 错误处理：配置解析错误返回友好错误信息，不panic
+14. ✅ 线程安全
+15. ✅ 编译通过
+16. ✅ 单元测试覆盖所有语法
 
-### 配置格式说明（properties）
+## 原C配置语法（完整对齐）
 
-**根日志器：**
+### 根日志器配置
 ```properties
-tlog.rootLogger=LEVEL, appender1, appender2, ...
+# 格式：tlog.rootLogger=LEVEL, appender1, appender2, ...
+tlog.rootLogger=ALL, STDOUT, FILE
 ```
 
-**命名日志器：**
+### 命名日志器配置
 ```properties
-tlog.logger.name=LEVEL, appender1, ...
-tlog.additivity.name=true/false
+# 格式：tlog.logger.LOGGER_NAME=LEVEL, appender1, appender2, ...
+tlog.logger.module1=DEBUG, NET
+# 可选：是否继承根日志器appender，默认true
+tlog.additivity.module1=false
 ```
 
-**Appender声明：**
+### Appender配置
 ```properties
-tlog.appender.NAME=Type
-tlog.appender.NAME.Threshold=LEVEL
-tlog.appender.NAME.FixedBufferSize=4K
-# Only file appenders need layout:
-tlog.appender.NAME.layout=LayoutType
-tlog.appender.NAME.layout.ConversionPattern=%d{...} - %m%n
-```
-**注意：**
-- `ConsoleAppender` 不需要 `layout`，直接输出结构化数据
-- `TcpAppender` 不需要 `layout`，直接发送二进制序列化LogRecord
-- `RollingFileAppender` 需要配置 `layout` 进行文本格式化
-- `CallbackAppender` 不需要 `layout`，直接传递LogRecord
-
-**ConsoleAppender：**
-```properties
+# 格式：tlog.appender.NAME=full_type_name [arg]...
+# 示例：
 tlog.appender.STDOUT=tlog::ConsoleAppender
-tlog.appender.STDOUT.threshold=INFO
-tlog.appender.STDOUT.target=stdout  # stdout / stderr
-tlog.appender.STDOUT.async=true
-tlog.appender.STDOUT.buffer_size=4096
-```
-
-**RollingFileAppender：**
-```properties
 tlog.appender.FILE=tlog::RollingFileAppender
-tlog.appender.FILE.File=path/to/log.log
-tlog.appender.FILE.MaxFileSize=3M
-tlog.appender.FILE.MaxBackupIndex=5
-```
-
-**TcpAppender：**
-```properties
 tlog.appender.NET=tlog::TcpAppender
-tlog.appender.NET.remote=host:port
+# Appender通用参数
+tlog.appender.NAME.Threshold=ERROR
+tlog.appender.NAME.layout=tlog::PatternLayout
+tlog.appender.NAME.FixedBufferSize=4K
+# Appender特定参数
+tlog.appender.FILE.File=path/to/logfile.log
+tlog.appender.FILE.MaxFileSize=3M
+tlog.appender.FILE.MaxBackupIndex=2
+# Layout子参数（layout后面追加.key）
+tlog.appender.STDOUT.layout.ConversionPattern=%d{%%Y-%%m-%%d %%H:%%M:%%S.%%Q} [%T] %%-5p %%.16c - %%m%%n
 ```
 
-**全局配置：**
+### TCP Server配置
 ```properties
-tlog.flush_time=500ms
+# 格式：tlog.server.NAME=tlog::TcpServer APPENDER_NAME
+# APPENDER_NAME必须是已定义的Appender名称
+tlog.server.server1=tlog::TcpServer appender1
+# Server参数
+tlog.server.server1.local=0.0.0.0:8099
+tlog.server.server1.FixedBufferSize=1M
 ```
 
-### 测试用例与测试方法：
-- [x] **完整properties解析测试**
-  - 测试方法：创建一个完整properties配置字符串，包含rootLogger，多个logger，多个appender
-  - 解析后验证：root级别正确，appender列表正确；每个logger级别、additivity正确；每个appender类型、阈值、参数正确
-- [x] **完整yaml解析测试**
-  - 同上，yaml格式配置，验证结果和properties一致
-- [x] **尺寸单位解析测试**
-  - 测试方法：分别测试 "1K" → 1024字节， "2M" → 2 * 1024 * 1024字节
-  - 验证纯数字 "1024" → 1024字节解析正确
-- [x] **Fatal级别解析测试**
-  - 测试：rootLogger配置为"fatal, stdout"，验证解析出Fatal级别正确
-  - "FATAL"大写也能正确解析
-- [x] **错误格式处理测试**
-  - 测试无效级别 "foo"，验证返回解析错误，错误信息包含位置
-  - 测试缺失appender类型配置，返回明确错误
-  - 测试无效尺寸格式 "1X"，返回错误信息清晰
-- [x] **默认值填充测试**
-  - 测试：logger只指定name和level，不指定appenders和additivity
-  - 验证：additivity默认true，appenders默认空，正确填充
-  - 测试：appender只指定name和kind，其他参数缺省
-  - 验证：threshold默认All，**如果appender需要layout，layout默认ttcc，max_file_size默认100MB正确填充**
-- [x] **必选字段缺失错误测试**
-  - 测试：rolling_file不指定file_path，返回错误提示"file_path is required for rolling_file appender"
-  - 测试：tcp不指定remote_addr，返回错误提示"remote_addr is required for tcp appender"
-  - 测试：logger不指定level，使用默认Info，不报错
-  - 验证：必选缺失明确错误，可选缺失使用默认值正确
-- [x] **未使用Appender不创建测试**
-  - 配置声明3个appender：A, B, C
-  - rootLogger只引用A和B，不引用C
-  - 验证：构建LogManager时只创建A和B实例，C**不会创建**也不会打开资源（文件/连接）
-  - 配置错误的C不影响，只要不用就不会报错
+### 全局配置
+```properties
+# 自动flush间隔（毫秒）
+tlog.thread.flush_time=500ms
+```
 
-### 默认值处理逻辑
-- 解析完成后，调用`fill_defaults()`方法自动填充所有可选字段
-- 填充之前检查必选字段是否都存在
-- 任何必选字段缺失，立即返回错误，不继续构建
-- **全局配置默认值：**
-  - `flush_time` → 默认为1000ms
+### 单位支持
+
+#### 大小单位（FixedBufferSize/MaxFileSize等）：
+| 单位 | 含义 | 值 |
+|------|------|-----|
+| `K` or `k` | kibibytes | 1024 |
+| `M` or `m` | mebibytes | 1024*1024 |
+| `G` or `g` | gibibytes | 1024*1024*1024 |
+| 省略单位 | 直接字节值 | 直接解析为整数 |
+
+示例：
+- `4K` → 4096 字节
+- `1M` → 1,048,576 字节
+- `10000` → 10000 字节
+
+#### 时间单位（flush_time等）：
+| 单位 | 含义 |
+|------|------|
+| `ms`  | 毫秒 |
+| `s` or `sec` | 秒 |
+| 省略单位 | 毫秒 |
+
+示例：
+- `500ms` → 500毫秒
+- `1s` → 1000毫秒
+- `500` → 500毫秒
+
+## 配置结构定义
+
+```rust
+/// 单个Appender配置
+pub struct AppenderConfig {
+    /// Appender类型（如 "ConsoleAppender", "RollingFileAppender"）
+    pub name: String,
+    pub type_name: String,
+    /// 通用属性
+    pub threshold: Option<Level>,
+    pub fixed_buffer_size: Option<usize>,
+    /// Layout类型和参数
+    pub layout_type: Option<String>,
+    pub layout_params: HashMap<String, String>,
+    /// Appender特定参数
+    pub params: HashMap<String, String>,
+}
+
+/// 单个TCP Server配置
+pub struct ServerConfig {
+    pub name: String,
+    /// 输出转发到哪个Appender
+    pub appender_name: String,
+    pub local_addr: SocketAddr,
+    pub fixed_buffer_size: Option<usize>,
+    pub params: HashMap<String, String>,
+}
+
+/// 日志器配置
+pub struct LoggerConfig {
+    pub name: String,
+    pub level: Option<Level>,
+    pub appenders: Vec<String>,
+    /// 是否继承父日志器appender，默认true
+    pub additivity: Option<bool>,
+}
+
+/// 全局配置
+pub struct Config {
+    /// 根日志器配置
+    pub root: LoggerConfig,
+    /// 命名日志器配置
+    pub loggers: Vec<LoggerConfig>,
+    /// Appender配置列表
+    pub appenders: Vec<AppenderConfig>,
+    /// TCP Server配置列表
+    pub servers: Vec<ServerConfig>,
+    /// 全局自动flush间隔（毫秒），默认500ms
+    pub flush_interval_ms: u64,
+}
+```
+
+## 语法解析规则
+
+1. **注释**：以 `#` 开头的行是注释，忽略
+   - `#` 不在行首也算注释，整行忽略
+   - 空行忽略
+
+2. **key分割**：`key=value`，分割第一个 `=` 符号，`key` 修剪前后空格，`value` 修剪前后空格
+   - key使用点分割层级：`tlog.appender.NAME.param`
+   - 第一个段必须是`tlog`，忽略其他不认识的key
+
+3. **value分割**：逗号或者空格分割列表，逗号前后空格自动修剪
+   - `ALL, STDOUT, FILE` → `["ALL", "STDOUT", "FILE"]`
+
+4. **Appender初始化参数**：type后面空格分割额外参数，只有第一个参数（有些情况需要）
+   - 大多数Appender不需要额外参数，只有TcpServer需要指定appender名称
+
+5. **错误处理**：
+   - 语法错误：返回具体行号和错误信息
+   - 未知类型：警告跳过，继续解析其他部分
+   - 值解析错误（如大小单位错误）：使用默认值，记录警告信息
+   - 不中断解析，尽量解析出所有正确配置
+
+## 测试用例
+
+### 基础语法测试
+- [x] 解析注释和空行正确忽略
+- [x] 解析根日志器配置正常
+- [x] 解析多个命名日志器正常
+- [x] 解析additivity配置正确
+- [x] 大小单位解析正确（K/M/G/无单位）
+- [x] 时间单位解析正确（ms/s/无单位）
+
+### 完整配置测试
+- [x] 示例配置 `/home/taganyer/CLionProjects/tlog/auto_client.properties` 完整解析正确
+- [x] 示例配置 `/home/taganyer/CLionProjects/tlog/server.properties` 完整解析正确
+- [x] 解析错误返回友好错误信息
+
+### 边界测试
+- [x] 不认识的配置key忽略不报错
+- [x] 参数大小写不敏感？（原C不要求，这里按大小写敏感处理，除非明确要求）
+- [x] Appender名称带点？不支持，原C也不支持，名称中不能有点
 
 ## 模块结构
 ```
 src/
-├── config_parser.rs      # 配置解析实现
+├── config_parser.rs  # 配置文件解析实现
+├── config.rs         # 配置结构定义（已存在）
 ```
 
 ## 交付要求
 - 代码符合Rust格式化规范
 - 添加文档注释
-- 编写单元测试，包含示例配置
+- 单元测试覆盖主要语法和边界
+- 提供原C版本配置示例解析测试
 - `cargo test` 全部通过

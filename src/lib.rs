@@ -27,7 +27,15 @@ pub use level::LogLevel;
 pub use layout::{Layout, SimpleLayout, ISO8601TimeLayout, TTCCLayout, PatternLayout};
 pub use record::LogRecord;
 pub use scheduler::{GlobalScheduler, Scheduler};
-pub use appender::{Appender, ConsoleAppender, ConsoleTarget};
+pub use appender::{
+    Appender, 
+    ConsoleAppender, 
+    ConsoleTarget,
+    RollingFile,
+    RollingFilePool, 
+    RollingFileAppender,
+    RollingFileAppenderBuilder,
+};
 
 // Verify all types are Send + Sync
 #[allow(dead_code)]

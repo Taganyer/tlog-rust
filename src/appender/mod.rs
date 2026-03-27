@@ -45,5 +45,13 @@ pub trait Appender: Send + Sync {
 }
 
 mod console;
+mod rolling_file;
 
 pub use console::{ConsoleAppender, ConsoleTarget};
+pub use rolling_file::{
+    RollingFile,
+    RollingFilePool,
+    RollingFileAppender,
+    RollingFileScheduler,
+    RollingFileAppenderBuilder,
+};

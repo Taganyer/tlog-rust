@@ -19,6 +19,7 @@ tokio = { version = "1", features = ["full"], optional = true }
 [features]
 default = []
 tcp-server = ["tokio"]
+tokio-scheduler = ["tokio"]
 
 [dev-dependencies]
 regex = "1.10"

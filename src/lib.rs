@@ -19,6 +19,7 @@ pub mod level;
 pub mod layout;
 pub mod record;
 pub mod scheduler;
+pub mod appender;
 
 pub use config::{AppenderConfig, Config, LoggerConfig};
 pub use error::{Error, Result};
@@ -26,6 +27,7 @@ pub use level::LogLevel;
 pub use layout::{Layout, SimpleLayout, ISO8601TimeLayout, TTCCLayout, PatternLayout};
 pub use record::LogRecord;
 pub use scheduler::{GlobalScheduler, Scheduler};
+pub use appender::{Appender, ConsoleAppender, ConsoleTarget};
 
 // Verify all types are Send + Sync
 #[allow(dead_code)]

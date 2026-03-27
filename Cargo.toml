@@ -21,3 +21,4 @@ default = []
 tcp-server = ["tokio"]
 
 [dev-dependencies]
+regex = "1.10"

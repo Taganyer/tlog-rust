@@ -16,11 +16,13 @@
 pub mod config;
 pub mod error;
 pub mod level;
+pub mod layout;
 pub mod record;
 
 pub use config::{AppenderConfig, Config, LoggerConfig};
 pub use error::{Error, Result};
 pub use level::LogLevel;
+pub use layout::{Layout, SimpleLayout, ISO8601TimeLayout, TTCCLayout, PatternLayout};
 pub use record::LogRecord;
 
 // Verify all types are Send + Sync

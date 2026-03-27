@@ -1,0 +1,30 @@
+//! Layout module for tlog-rust.
+//!
+//! This module defines the [`Layout`] trait and various concrete implementations
+//! for formatting log records into strings.
+
+use crate::LogRecord;
+
+/// Trait implemented by all layout types that can format log records.
+///
+/// All layout implementations must be thread-safe (`Send + Sync`).
+pub trait Layout: Send + Sync {
+    /// Formats a log record into a string.
+    ///
+    /// # Arguments
+    /// * `record` - The log record to format.
+    ///
+    /// # Returns
+    /// The formatted log string.
+    fn format(&self, record: &LogRecord) -> String;
+}
+
+mod simple;
+mod iso8601;
+mod ttcc;
+mod pattern;
+
+pub use simple::SimpleLayout;
+pub use iso8601::ISO8601TimeLayout;
+pub use ttcc::TTCCLayout;
+pub use pattern::PatternLayout;

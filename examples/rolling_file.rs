@@ -15,7 +15,7 @@ fn main() -> Result<()> {
             kind: "rolling_file".to_string(),
             threshold: LogLevel::All,
             layout: "pattern".to_string(),
-            layout_pattern: Some("%d{YYYY-MM-DD HH:mm:ss.SSS} [%p] %c - %m%n".to_string()),
+            layout_pattern: Some("%d{%Y-%m-%d %H:%M:%S.%3f} [%p] %c - %m%n".to_string()),
             file_path: Some("logs/rolling_example.log".to_string()),
             max_file_size: Some(10 * 1024), // 10KB for testing
             max_backup_index: Some(5),

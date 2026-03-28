@@ -9,11 +9,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 use std::time::SystemTime;
 
-#[cfg(feature = "tokio-reload")]
 use tokio::sync::mpsc;
-#[cfg(feature = "tokio-reload")]
 use tokio::time::Duration as TokioDuration;
 
 use crate::appender::{
@@ -78,10 +77,8 @@ pub struct LogManager {
     /// 配置文件最后修改时间
     last_modified: Option<SystemTime>,
     /// 配置热重载后台任务句柄（tokio feature启用）
-    #[cfg(feature = "tokio-reload")]
     reload_handle: Option<tokio::task::JoinHandle<()>>,
     /// 热重载关闭通道
-    #[cfg(feature = "tokio-reload")]
     reload_shutdown_tx: Option<mpsc::Sender<()>>,
     /// TCP servers manager (tcp-server feature enabled)
     #[cfg(feature = "tcp-server")]
@@ -115,9 +112,7 @@ impl LogManager {
             scheduler: GlobalScheduler::new(config.flush_interval_ms),
             config_path: None,
             last_modified: None,
-            #[cfg(feature = "tokio-reload")]
             reload_handle: None,
-            #[cfg(feature = "tokio-reload")]
             reload_shutdown_tx: None,
             #[cfg(feature = "tcp-server")]
             tcp_server_manager: None,
@@ -291,7 +286,6 @@ impl LogManager {
     /// 4. 释放所有资源
     ///
     /// 关闭后仍然可以获取logger，但写入日志不会panic，只是不会输出。
-    #[cfg(feature = "tokio-reload")]
     pub async fn shutdown() {
         // 先取出热重载任务句柄，这样在释放锁之后再等待它完成
         // 避免在持有锁时等待导致死锁
@@ -356,8 +350,6 @@ impl LogManager {
     }
 
     /// 关闭整个日志系统（同步版本）
-    ///
-    /// 如果没有启用tokio-reload feature，使用这个方法关闭。
     pub fn shutdown_sync() {
         let mut guard = LOG_MANAGER.lock();
         let manager = match guard.as_mut() {
@@ -459,11 +451,8 @@ impl LogManager {
     /// 启动一个后台tokio任务，每隔指定间隔检查配置文件是否被修改，
     /// 如果修改了自动重载。
     ///
-    /// 需要启用 `tokio-reload` feature。
-    ///
     /// # 参数
     /// * `interval` - 检查间隔
-    #[cfg(feature = "tokio-reload")]
     pub fn start_config_reload(interval: Duration) {
         let mut guard = match LOG_MANAGER.lock() {
             guard if guard.is_some() => guard,
@@ -495,7 +484,6 @@ impl LogManager {
     }
 
     /// 停止配置热重载定时检查
-    #[cfg(feature = "tokio-reload")]
     pub async fn stop_config_reload() {
         // 先取出句柄，在锁外等待避免死锁
         let reload_handle = {

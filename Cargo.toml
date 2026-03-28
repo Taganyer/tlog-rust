@@ -22,10 +22,8 @@ bincode = "1.3"
 log = { version = "0.4", optional = true }
 
 [features]
-default = ["tokio-scheduler", "tcp-server"]
+default = ["tcp-server"]
 tcp-server = ["log"]
-tokio-scheduler = []
-tokio-reload = []
 
 [dev-dependencies]
 regex = "1.10"

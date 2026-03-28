@@ -46,6 +46,7 @@ pub trait Appender: Send + Sync {
 
 mod console;
 mod rolling_file;
+mod tcp;
 
 pub use console::{ConsoleAppender, ConsoleTarget};
 pub use rolling_file::{
@@ -55,3 +56,4 @@ pub use rolling_file::{
     RollingFileScheduler,
     RollingFileAppenderBuilder,
 };
+pub use tcp::{TcpAppender, TcpAppenderScheduler};

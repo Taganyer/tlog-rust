@@ -3,6 +3,8 @@
 //! This module defines the error type used throughout the library.
 
 use std::io;
+use std::net::AddrParseError;
+use std::time::SystemTimeError;
 use thiserror::Error;
 
 /// Error type for tlog-rust operations.
@@ -27,6 +29,18 @@ pub enum Error {
     /// Invalid log level error.
     #[error("Invalid log level: {0}")]
     InvalidLevel(String),
+
+    /// Address parsing error.
+    #[error("Invalid address: {0}")]
+    AddrParse(#[from] AddrParseError),
+
+    /// System time error.
+    #[error("System time error: {0}")]
+    SystemTime(#[from] SystemTimeError),
+
+    /// Bincode serialization error.
+    #[error("Bincode error: {0}")]
+    Bincode(String),
 }
 
 /// Result type for tlog-rust operations.

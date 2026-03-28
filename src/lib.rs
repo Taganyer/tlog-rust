@@ -35,6 +35,8 @@ pub use appender::{
     RollingFilePool, 
     RollingFileAppender,
     RollingFileAppenderBuilder,
+    TcpAppender,
+    TcpAppenderScheduler,
 };
 
 // Verify all types are Send + Sync

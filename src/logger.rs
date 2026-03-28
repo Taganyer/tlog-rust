@@ -179,28 +179,28 @@ impl Logger {
     }
 
     /// Convenience method for logging at DEBUG level.
-    pub fn debug(&self, message: String) -> Result<()> {
-        self.log(LogLevel::Debug, message)
+    pub fn debug(&self, message: String) {
+        let _ = self.log(LogLevel::Debug, message);
     }
 
     /// Convenience method for logging at INFO level.
-    pub fn info(&self, message: String) -> Result<()> {
-        self.log(LogLevel::Info, message)
+    pub fn info(&self, message: String) {
+        let _ = self.log(LogLevel::Info, message);
     }
 
     /// Convenience method for logging at WARN level.
-    pub fn warn(&self, message: String) -> Result<()> {
-        self.log(LogLevel::Warn, message)
+    pub fn warn(&self, message: String) {
+        let _ = self.log(LogLevel::Warn, message);
     }
 
     /// Convenience method for logging at ERROR level.
-    pub fn error(&self, message: String) -> Result<()> {
-        self.log(LogLevel::Error, message)
+    pub fn error(&self, message: String) {
+        let _ = self.log(LogLevel::Error, message);
     }
 
     /// Convenience method for logging at FATAL level.
-    pub fn fatal(&self, message: String) -> Result<()> {
-        self.log(LogLevel::Fatal, message)
+    pub fn fatal(&self, message: String) {
+        let _ = self.log(LogLevel::Fatal, message);
     }
 }
 
@@ -249,12 +249,12 @@ mod tests {
         logger.add_appender(appender);
         let logger = Arc::new(logger);
 
-        logger.debug("debug".to_string()).unwrap();
-        logger.info("info".to_string()).unwrap();
-        logger.warn("warn".to_string()).unwrap();
+        logger.debug("debug".to_string());
+        logger.info("info".to_string());
+        logger.warn("warn".to_string());
         // These two should be logged
-        logger.error("error".to_string()).unwrap();
-        logger.fatal("fatal".to_string()).unwrap();
+        logger.error("error".to_string());
+        logger.fatal("fatal".to_string());
 
         assert_eq!(counter.load(Ordering::SeqCst), 2);
     }
@@ -284,7 +284,7 @@ mod tests {
         logger.add_appender(appender2);
         let logger = Arc::new(logger);
 
-        logger.info("test".to_string()).unwrap();
+        logger.info("test".to_string());
 
         assert_eq!(counter1.load(Ordering::SeqCst), 1);
         assert_eq!(counter2.load(Ordering::SeqCst), 1);
@@ -319,7 +319,7 @@ mod tests {
         child_logger.add_appender(appender_child);
         let child_logger = Arc::new(child_logger);
 
-        child_logger.info("test".to_string()).unwrap();
+        child_logger.info("test".to_string());
 
         assert_eq!(counter_root.load(Ordering::SeqCst), 1);
         assert_eq!(counter_child.load(Ordering::SeqCst), 1);
@@ -363,7 +363,7 @@ mod tests {
         child_logger.add_appender(appender_child);
         let child_logger = Arc::new(child_logger);
 
-        child_logger.info("test".to_string()).unwrap();
+        child_logger.info("test".to_string());
 
         assert_eq!(counter_root.load(Ordering::SeqCst), 0);
         assert_eq!(counter_child.load(Ordering::SeqCst), 1);
@@ -403,7 +403,7 @@ mod tests {
             let logger_clone = Arc::clone(&logger);
             let handle = thread::spawn(move || {
                 for i in 0..1000 {
-                    logger_clone.info(format!("message {}", i)).unwrap();
+                    logger_clone.info(format!("message {}", i));
                 }
             });
             handles.push(handle);
@@ -420,8 +420,7 @@ mod tests {
     fn test_empty_appender_list() {
         let logger = Logger::new("test".to_string(), LogLevel::All, false);
         // Should not panic
-        let result = logger.info("test".to_string());
-        assert!(result.is_ok());
+        logger.info("test".to_string());
     }
 
     #[test]
@@ -439,11 +438,11 @@ mod tests {
         logger.add_appender(appender);
         let logger = Arc::new(logger);
 
-        logger.debug("debug".to_string()).unwrap();
-        logger.info("info".to_string()).unwrap();
-        logger.warn("warn".to_string()).unwrap();
-        logger.error("error".to_string()).unwrap();
-        logger.fatal("fatal".to_string()).unwrap();
+        logger.debug("debug".to_string());
+        logger.info("info".to_string());
+        logger.warn("warn".to_string());
+        logger.error("error".to_string());
+        logger.fatal("fatal".to_string());
 
         assert_eq!(counter.load(Ordering::SeqCst), 5);
     }
@@ -462,12 +461,12 @@ mod tests {
         let mut logger = Logger::new("test".to_string(), LogLevel::Error, true);
         logger.add_appender(appender);
 
-        logger.info("test".to_string()).unwrap();
+        logger.info("test".to_string());
         assert_eq!(counter.load(Ordering::SeqCst), 0);
 
         // Change level at runtime
         logger.set_level(LogLevel::Info);
-        logger.info("test".to_string()).unwrap();
+        logger.info("test".to_string());
         assert_eq!(counter.load(Ordering::SeqCst), 1);
     }
 }

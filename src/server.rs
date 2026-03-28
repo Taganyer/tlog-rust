@@ -466,19 +466,11 @@ mod tests {
         // 2. Server: received over TCP, deserialized
         // 3. Server: forwarded to console appender
         // 4. Output to stdout
-        logger
-            .info("This is an info log from client".to_string())
-            .unwrap();
-        logger
-            .warn("This is a warning log from client".to_string())
-            .unwrap();
-        logger
-            .error("This is an error log from client".to_string())
-            .unwrap();
+        logger.info("This is an info log from client".to_string());
+        logger.warn("This is a warning log from client".to_string());
+        logger.error("This is an error log from client".to_string());
         // Debug shouldn't show if level is filtered client side is All, so all should show
-        logger
-            .debug("This debug log from client should also show".to_string())
-            .unwrap();
+        logger.debug("This debug log from client should also show".to_string());
 
         // Manually flush the TcpAppender to ensure logs are sent immediately
         // because TcpAppender relies on scheduler which may not have run yet

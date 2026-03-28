@@ -27,8 +27,9 @@ pub mod scheduler;
 pub mod server;
 
 pub use appender::{
-    Appender, ConsoleAppender, ConsoleTarget, RollingFile, RollingFileAppender,
-    RollingFileAppenderBuilder, RollingFilePool, TcpAppender, TcpAppenderScheduler,
+    Appender, CallbackAppender, ConsoleAppender, ConsoleTarget, LogCallback, RollingFile,
+    RollingFileAppender, RollingFileAppenderBuilder, RollingFilePool, TcpAppender,
+    TcpAppenderScheduler,
 };
 pub use config::{AppenderConfig, Config, LoggerConfig, TcpServerConfig};
 pub use config_parser::ConfigParser;
@@ -41,6 +42,54 @@ pub use record::LogRecord;
 pub use scheduler::{GlobalScheduler, Scheduler};
 #[cfg(feature = "tcp-server")]
 pub use server::{TcpServer, TcpServerManager};
+
+/// Convenience logging macros for trace level.
+#[macro_export]
+macro_rules! trace {
+    ($logger_name:expr, $($arg:tt)*) => {
+        $crate::LogManager::trace($logger_name, format!($($arg)*));
+    };
+}
+
+/// Convenience logging macro for debug level.
+#[macro_export]
+macro_rules! debug {
+    ($logger_name:expr, $($arg:tt)*) => {
+        $crate::LogManager::debug($logger_name, format!($($arg)*));
+    };
+}
+
+/// Convenience logging macro for info level.
+#[macro_export]
+macro_rules! info {
+    ($logger_name:expr, $($arg:tt)*) => {
+        $crate::LogManager::info($logger_name, format!($($arg)*));
+    };
+}
+
+/// Convenience logging macro for warn level.
+#[macro_export]
+macro_rules! warn {
+    ($logger_name:expr, $($arg:tt)*) => {
+        $crate::LogManager::warn($logger_name, format!($($arg)*));
+    };
+}
+
+/// Convenience logging macro for error level.
+#[macro_export]
+macro_rules! error {
+    ($logger_name:expr, $($arg:tt)*) => {
+        $crate::LogManager::error($logger_name, format!($($arg)*));
+    };
+}
+
+/// Convenience logging macro for fatal level.
+#[macro_export]
+macro_rules! fatal {
+    ($logger_name:expr, $($arg:tt)*) => {
+        $crate::LogManager::fatal($logger_name, format!($($arg)*));
+    };
+}
 
 // Verify all types are Send + Sync
 #[allow(dead_code)]

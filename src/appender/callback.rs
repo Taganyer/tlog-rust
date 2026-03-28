@@ -25,13 +25,13 @@ pub type LogCallback = Box<dyn Fn(&LogRecord) + Send + Sync + 'static>;
 ///
 /// - Synchronous direct execution (no internal buffering)
 /// - Thread-safe, requires the callback to be `Send + Sync`
-/// - No internal locking - thread safety is the responsibility of the callback
+/// - Supports replacing the callback after creation
 /// - Supports level filtering
 ///
 /// # Thread Safety
 ///
-/// `CallbackAppender` itself does not use any internal locks. The callback
-/// must ensure its own thread safety if it accesses shared state.
+/// `CallbackAppender` uses a `Mutex` to protect the callback for safe
+/// replacement after creation.
 ///
 /// # Example
 ///
@@ -46,8 +46,8 @@ pub type LogCallback = Box<dyn Fn(&LogRecord) + Send + Sync + 'static>;
 /// let appender = CallbackAppender::new(callback);
 /// ```
 pub struct CallbackAppender {
-    /// User-provided callback function
-    callback: LogCallback,
+    /// User-provided callback function, protected by Mutex for interior mutability
+    callback: parking_lot::Mutex<LogCallback>,
     /// Threshold level for filtering
     threshold: std::sync::atomic::AtomicU8,
 }
@@ -72,7 +72,7 @@ impl CallbackAppender {
     /// * `callback` - The callback function to invoke for each log record
     pub fn new(callback: LogCallback) -> Self {
         Self {
-            callback,
+            callback: parking_lot::Mutex::new(callback),
             threshold: std::sync::atomic::AtomicU8::new(LogLevel::All as u8),
         }
     }
@@ -88,12 +88,27 @@ impl CallbackAppender {
         appender.set_threshold(threshold);
         appender
     }
+
+    /// Replaces the current callback with a new one.
+    ///
+    /// This method is thread-safe and can be called at any time.
+    ///
+    /// # Arguments
+    ///
+    /// * `callback` - The new callback function to use
+    pub fn set_callback(&self, callback: LogCallback) {
+        *self.callback.lock() = callback;
+    }
 }
 
 impl Appender for CallbackAppender {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
     fn append(&self, record: &LogRecord) -> Result<()> {
         if self.should_log(record) {
-            (self.callback)(record);
+            let callback = self.callback.lock();
+            (callback)(record);
         }
         Ok(())
     }

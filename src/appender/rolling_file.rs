@@ -587,6 +587,9 @@ impl<'a> RollingFileAppenderBuilder<'a> {
 }
 
 impl Appender for RollingFileAppender {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
     fn append(&self, record: &LogRecord) -> Result<()> {
         if !self.should_log(record) {
             return Ok(());

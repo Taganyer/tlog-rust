@@ -1,8 +1,12 @@
 //! tlog-rust CallbackAppender 使用示例
 //! 展示如何通过回调函数处理日志，方便集成到自定义系统
+//! 
+//! 新的无侵入式API使用方式：
+//! 1. 先通过配置初始化LogManager
+//! 2. 直接通过appender名称注册回调函数，无需获取appender实例
 
 use std::sync::{Arc, Mutex};
-use tlog_rust::appender::{CallbackAppender, LogCallback};
+use tlog_rust::appender::LogCallback;
 use tlog_rust::*;
 
 // 自定义回调结构，通过闭包捕获更简单，这里只是展示如何使用自定义结构体
@@ -13,6 +17,7 @@ struct SharedState {
 fn main() -> Result<()> {
     println!("=== CallbackAppender 示例 ===");
     println!("此示例展示如何通过自定义回调接收日志事件");
+    println!("使用新的无侵入式API：init -> register_callback -> log");
     println!();
 
     // 共享状态
@@ -35,13 +40,10 @@ fn main() -> Result<()> {
         );
     });
 
-    // 创建callback appender直接构建（配置系统会创建实例，这里只是展示如何手动构建）
-    let _callback_appender = Arc::new(CallbackAppender::new(callback));
-
     // 创建配置
     let mut config = Config::default();
 
-    // 添加到配置中
+    // 在配置中声明callback appender
     config.appenders.insert(
         "callback".to_string(),
         AppenderConfig {
@@ -63,19 +65,28 @@ fn main() -> Result<()> {
     config.root.appenders.push("callback".to_string());
     config.root.level = Some(LogLevel::All);
 
-    // 初始化LogManager
+    // 1. 初始化LogManager
     LogManager::init(config)?;
+
+    // 2. 直接通过名称注册回调，无需手动获取appender实例！
+    LogManager::register_callback("callback", callback)?;
 
     println!("✓ 成功设置自定义回调处理器");
     println!();
 
-    // 测试输出不同级别的日志
+    // 3. 测试输出不同级别的日志
+    // 方式一：通过logger实例
     let root = LogManager::root_logger();
-
     let _ = root.debug("这是一条DEBUG日志".to_string());
     let _ = root.info("这是一条INFO日志".to_string());
-    let _ = root.warn("这是一条WARN日志".to_string());
-    let _ = root.error("这是一条ERROR日志".to_string());
+
+    // 方式二：通过LogManager静态方法
+    LogManager::warn("example.callback", "这是一条WARN日志".to_string());
+    LogManager::error("example.callback", "这是一条ERROR日志".to_string());
+
+    // 方式三：通过日志宏（最简洁，支持格式化参数）
+    debug!("example.callback", "这是一条DEBUG日志通过宏");
+    info!("example.callback", "这是一条INFO日志通过宏，有格式参数: {}", 42);
 
     println!();
     let count = state.count.lock().unwrap();

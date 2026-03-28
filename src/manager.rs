@@ -16,7 +16,7 @@ use tokio::sync::mpsc;
 use tokio::time::Duration as TokioDuration;
 
 use crate::appender::{
-    Appender, CallbackAppender, ConsoleAppender, RollingFileAppender, TcpAppender,
+    Appender, CallbackAppender, ConsoleAppender, LogCallback, RollingFileAppender, TcpAppender,
 };
 use crate::config::{AppenderConfig, Config, LoggerConfig};
 use crate::config_parser::ConfigParser;
@@ -263,6 +263,66 @@ impl LogManager {
         manager
             .get_or_create_logger(name)
             .expect("Failed to create logger")
+    }
+
+    /// Log a message with debug level through a named logger.
+    ///
+    /// If the logger doesn't exist, it will be created lazily automatically.
+    ///
+    /// # Arguments
+    /// * `name` - Logger name
+    /// * `message` - Message to log
+    pub fn debug(name: &str, message: String) {
+        let logger = Self::get_logger(name);
+        let _ = logger.debug(message);
+    }
+
+    /// Log a message with info level through a named logger.
+    ///
+    /// If the logger doesn't exist, it will be created lazily automatically.
+    ///
+    /// # Arguments
+    /// * `name` - Logger name
+    /// * `message` - Message to log
+    pub fn info(name: &str, message: String) {
+        let logger = Self::get_logger(name);
+        let _ = logger.info(message);
+    }
+
+    /// Log a message with warn level through a named logger.
+    ///
+    /// If the logger doesn't exist, it will be created lazily automatically.
+    ///
+    /// # Arguments
+    /// * `name` - Logger name
+    /// * `message` - Message to log
+    pub fn warn(name: &str, message: String) {
+        let logger = Self::get_logger(name);
+        let _ = logger.warn(message);
+    }
+
+    /// Log a message with error level through a named logger.
+    ///
+    /// If the logger doesn't exist, it will be created lazily automatically.
+    ///
+    /// # Arguments
+    /// * `name` - Logger name
+    /// * `message` - Message to log
+    pub fn error(name: &str, message: String) {
+        let logger = Self::get_logger(name);
+        let _ = logger.error(message);
+    }
+
+    /// Log a message with fatal level through a named logger.
+    ///
+    /// If the logger doesn't exist, it will be created lazily automatically.
+    ///
+    /// # Arguments
+    /// * `name` - Logger name
+    /// * `message` - Message to log
+    pub fn fatal(name: &str, message: String) {
+        let logger = Self::get_logger(name);
+        let _ = logger.fatal(message);
     }
 
     /// 刷新所有appender中的缓冲日志
@@ -679,6 +739,45 @@ impl LogManager {
         Ok(logger)
     }
 
+    /// Register a callback for a callback appender by name.
+    ///
+    /// This method finds the callback appender with the given name and replaces
+    /// its callback with the provided one. This allows users to initialize from
+    /// a config file and then register custom callbacks without having to manually
+    /// get the appender instance.
+    ///
+    /// # Arguments
+    /// * `appender_name` - Name of the callback appender in configuration
+    /// * `callback` - The callback function to register
+    ///
+    /// # Returns
+    /// * `Ok(())` - Callback registered successfully
+    /// * `Err(Error)` - Appender not found or not a callback appender
+    pub fn register_callback(appender_name: &str, callback: LogCallback) -> Result<()> {
+        let mut guard = Self::get_manager()?;
+        let manager = guard.as_mut().unwrap();
+
+        // Find the appender by name
+        let appender = manager.appenders.get(appender_name)
+            .ok_or_else(|| Error::ConfigParse(format!(
+                "Appender '{}' not found, cannot register callback",
+                appender_name
+            )))?;
+
+        // Use as_any to get &dyn Any and downcast reference
+        let appender_any = appender.as_any();
+        if let Some(callback_appender) = appender_any.downcast_ref::<CallbackAppender>() {
+            // We have it - set the new callback
+            callback_appender.set_callback(callback);
+            Ok(())
+        } else {
+            Err(Error::ConfigParse(format!(
+                "Appender '{}' is not a callback appender, cannot register callback",
+                appender_name
+            )))
+        }
+    }
+
     /// 应用配置重载
     fn apply_config_reload(&mut self, new_config: Config) -> Result<()> {
         // 更新已存在logger的日志级别
@@ -757,6 +856,11 @@ mod tests {
         assert_eq!(logger.level(), LogLevel::Info);
 
         LogManager::shutdown_sync();
+        // 确保清空
+        {
+            let mut guard = LOG_MANAGER.lock();
+            *guard = None;
+        }
     }
 
     #[test]
@@ -797,6 +901,11 @@ mod tests {
         assert!(LogManager::init(config2).is_err());
 
         LogManager::shutdown_sync();
+        // 确保清空
+        {
+            let mut guard = LOG_MANAGER.lock();
+            *guard = None;
+        }
     }
 
     #[test]
@@ -811,5 +920,278 @@ mod tests {
         assert!(LogManager::init(config).is_ok());
         assert!(LogManager::flush_all().is_ok());
         LogManager::shutdown_sync();
+        // 确保清空
+        {
+            let mut guard = LOG_MANAGER.lock();
+            *guard = None;
+        }
+    }
+
+    #[test]
+    fn test_register_callback_success() {
+        // 清空可能残留的全局状态
+        {
+            let mut guard = LOG_MANAGER.lock();
+            *guard = None;
+        }
+
+        use crate::appender::LogCallback;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let counter = std::sync::Arc::new(AtomicUsize::new(0));
+        let counter_clone = counter.clone();
+
+        // Create config with a callback appender
+        let mut config = Config::default();
+        config.appenders.insert(
+            "my_callback".to_string(),
+            AppenderConfig {
+                name: "my_callback".to_string(),
+                kind: "callback".to_string(),
+                threshold: LogLevel::All,
+                layout: "simple".to_string(),
+                layout_pattern: None,
+                file_path: None,
+                max_file_size: None,
+                max_backup_index: None,
+                remote_addr: None,
+                buffer_size: None,
+                extras: Default::default(),
+            },
+        );
+        config.root.appenders.push("my_callback".to_string());
+        config.root.level = Some(LogLevel::All);
+
+        // Initialize
+        assert!(LogManager::init(config).is_ok());
+
+        // Register callback after init
+        let callback: LogCallback = Box::new(move |_| {
+            counter_clone.fetch_add(1, Ordering::SeqCst);
+        });
+
+        // Should succeed
+        assert!(LogManager::register_callback("my_callback", callback).is_ok());
+
+        // Log something
+        let root = LogManager::root_logger();
+        let _ = root.info("test message".to_string());
+
+        // Counter should be incremented
+        assert_eq!(counter.load(Ordering::SeqCst), 1);
+
+        LogManager::shutdown_sync();
+        // 清空以便下一个测试
+        {
+            let mut guard = LOG_MANAGER.lock();
+            *guard = None;
+        }
+    }
+
+    #[test]
+    fn test_register_callback_not_found() {
+        // 清空可能残留的全局状态
+        {
+            let mut guard = LOG_MANAGER.lock();
+            *guard = None;
+        }
+
+        use crate::appender::LogCallback;
+
+        let callback: LogCallback = Box::new(|_| {});
+        let config = Config::default();
+        assert!(LogManager::init(config).is_ok());
+
+        // Appender doesn't exist - should return error
+        assert!(LogManager::register_callback("non_existent", callback).is_err());
+
+        LogManager::shutdown_sync();
+        // 清空以便下一个测试
+        {
+            let mut guard = LOG_MANAGER.lock();
+            *guard = None;
+        }
+    }
+
+    #[test]
+    fn test_register_callback_not_callback_appender() {
+        // 清空可能残留的全局状态
+        {
+            let mut guard = LOG_MANAGER.lock();
+            *guard = None;
+        }
+
+        use crate::appender::LogCallback;
+
+        let callback: LogCallback = Box::new(|_| {});
+        let mut config = Config::default();
+        config.appenders.insert(
+            "my_console".to_string(),
+            AppenderConfig {
+                name: "my_console".to_string(),
+                kind: "console".to_string(),
+                threshold: LogLevel::All,
+                layout: "simple".to_string(),
+                layout_pattern: None,
+                file_path: None,
+                max_file_size: None,
+                max_backup_index: None,
+                remote_addr: None,
+                buffer_size: None,
+                extras: Default::default(),
+            },
+        );
+
+        assert!(LogManager::init(config).is_ok());
+
+        // appender exists but is not a callback appender - should return error
+        assert!(LogManager::register_callback("my_console", callback).is_err());
+
+        LogManager::shutdown_sync();
+        // 清空以便下一个测试
+        {
+            let mut guard = LOG_MANAGER.lock();
+            *guard = None;
+        }
+    }
+
+    #[test]
+    fn test_static_logging_methods() {
+        // 清空可能残留的全局状态
+        {
+            let mut guard = LOG_MANAGER.lock();
+            *guard = None;
+        }
+
+        use crate::appender::LogCallback;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let counter = std::sync::Arc::new(AtomicUsize::new(0));
+        let counter_clone = counter.clone();
+
+        // Create config with callback appender
+        let mut config = Config::default();
+        config.appenders.insert(
+            "callback".to_string(),
+            AppenderConfig {
+                name: "callback".to_string(),
+                kind: "callback".to_string(),
+                threshold: LogLevel::All,
+                layout: "simple".to_string(),
+                layout_pattern: None,
+                file_path: None,
+                max_file_size: None,
+                max_backup_index: None,
+                remote_addr: None,
+                buffer_size: None,
+                extras: Default::default(),
+            },
+        );
+        config.root.appenders.push("callback".to_string());
+        config.root.level = Some(LogLevel::All);
+
+        // Initialize
+        assert!(LogManager::init(config).is_ok());
+
+        // Register callback that counts calls
+        let callback: LogCallback = Box::new(move |_| {
+            counter_clone.fetch_add(1, Ordering::SeqCst);
+        });
+        assert!(LogManager::register_callback("callback", callback).is_ok());
+
+        // Test static methods with existing and non-existing loggers
+        // Lazy creation should handle non-existing automatically
+        LogManager::debug("com.example", "debug".to_string());
+        LogManager::info("com.example.app", "info".to_string());
+        LogManager::warn("com.example.app.module", "warn".to_string());
+        LogManager::error("non.existent.logger", "error".to_string());
+        LogManager::fatal("another.one", "fatal".to_string());
+
+        // All 5 messages should be logged
+        assert_eq!(counter.load(Ordering::SeqCst), 5);
+
+        // Verify all loggers were created in cache
+        {
+            let mut guard = LOG_MANAGER.lock();
+            let manager = guard.as_mut().unwrap();
+            assert!(manager.loggers.contains_key(""));
+            assert!(manager.loggers.contains_key("com.example"));
+            assert!(manager.loggers.contains_key("com.example.app"));
+            assert!(manager.loggers.contains_key("com.example.app.module"));
+            assert!(manager.loggers.contains_key("non.existent.logger"));
+            assert!(manager.loggers.contains_key("another.one"));
+        }
+
+        LogManager::shutdown_sync();
+        // 清空以便下一个测试
+        {
+            let mut guard = LOG_MANAGER.lock();
+            *guard = None;
+        }
+    }
+
+    #[tokio::test]
+    async fn test_set_callback_multiple_times() {
+        // 清空可能残留的全局状态
+        {
+            let mut guard = LOG_MANAGER.lock();
+            *guard = None;
+        }
+
+        use crate::appender::LogCallback;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let counter1 = std::sync::Arc::new(AtomicUsize::new(0));
+        let counter1_clone = counter1.clone();
+        let callback1: LogCallback = Box::new(move |_| {
+            counter1_clone.fetch_add(1, Ordering::SeqCst);
+        });
+
+        let counter2 = std::sync::Arc::new(AtomicUsize::new(0));
+        let counter2_clone = counter2.clone();
+
+        let mut config = Config::default();
+        config.appenders.insert(
+            "cb".to_string(),
+            AppenderConfig {
+                name: "cb".to_string(),
+                kind: "callback".to_string(),
+                threshold: LogLevel::All,
+                layout: "simple".to_string(),
+                layout_pattern: None,
+                file_path: None,
+                max_file_size: None,
+                max_backup_index: None,
+                remote_addr: None,
+                buffer_size: None,
+                extras: Default::default(),
+            },
+        );
+        config.root.appenders.push("cb".to_string());
+        config.root.level = Some(LogLevel::All);
+
+        assert!(LogManager::init(config).is_ok());
+
+        // Register first callback
+        assert!(LogManager::register_callback("cb", callback1).is_ok());
+        LogManager::info("test", "msg1".to_string());
+        assert_eq!(counter1.load(Ordering::SeqCst), 1);
+        assert_eq!(counter2.load(Ordering::SeqCst), 0);
+
+        // Register second callback replacing the first
+        let callback2: LogCallback = Box::new(move |_| {
+            counter2_clone.fetch_add(1, Ordering::SeqCst);
+        });
+        assert!(LogManager::register_callback("cb", callback2).is_ok());
+        LogManager::info("test", "msg2".to_string());
+        assert_eq!(counter1.load(Ordering::SeqCst), 1); // still 1
+        assert_eq!(counter2.load(Ordering::SeqCst), 1); // now incremented
+
+        LogManager::shutdown_sync();
+        // 清空以便下一个测试
+        {
+            let mut guard = LOG_MANAGER.lock();
+            *guard = None;
+        }
     }
 }

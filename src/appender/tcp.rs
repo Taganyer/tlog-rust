@@ -477,6 +477,9 @@ impl TcpAppender {
 }
 
 impl Appender for TcpAppender {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
     /// Append a log record to the TCP appender.
     ///
     /// If the connection is down, the record is dropped immediately.

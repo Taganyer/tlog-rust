@@ -187,6 +187,9 @@ impl ConsoleAppender {
 }
 
 impl Appender for ConsoleAppender {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
     fn append(&self, record: &LogRecord) -> Result<()> {
         if !self.should_log(record) {
             return Ok(());

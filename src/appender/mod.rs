@@ -9,11 +9,16 @@
 
 use crate::error::Result;
 use crate::{LogLevel, LogRecord};
+use std::any::Any;
 
 /// The Appender trait defines the interface for outputting log messages.
 ///
 /// All appenders must be `Send + Sync` to support multi-threaded logging.
-pub trait Appender: Send + Sync {
+pub trait Appender: Any + Send + Sync {
+    /// Convert to Any reference for downcasting.
+    ///
+    /// This is required for type checking when downcasting to concrete types.
+    fn as_any(&self) -> &dyn Any;
     /// Process a log record.
     ///
     /// - In synchronous mode: directly writes to the output

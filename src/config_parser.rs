@@ -323,7 +323,7 @@ impl ConfigParser {
                     self.add_warning(0, format!("appender '{}' MaxBackupIndex '{}' 无效，使用默认值", appender.name, value));
                 }
             }
-            "RemoteAddr" | "remoteAddr" | "remote_addr" | "addr" => {
+            "RemoteAddr" | "remoteAddr" | "remote_addr" | "addr" | "remote" => {
                 appender.remote_addr = Some(value.to_string());
             }
             _ => {
@@ -369,6 +369,28 @@ fn parse_size(s: &str) -> Result<u64> {
     let s = s.trim();
     if s.is_empty() {
         return Err(Error::ConfigParse("大小值为空".to_string()));
+    }
+
+    // Check for multi-character suffix (MB, KB, etc.)
+    let s_lower = s.to_ascii_lowercase();
+    if s_lower.ends_with("kb") {
+        let num_part = &s[0..s.len() - 2];
+        let num: u64 = num_part.parse().map_err(|_| {
+            Error::ConfigParse(format!("无效大小数值: {}", num_part))
+        })?;
+        return Ok(num * 1024);
+    } else if s_lower.ends_with("mb") {
+        let num_part = &s[0..s.len() - 2];
+        let num: u64 = num_part.parse().map_err(|_| {
+            Error::ConfigParse(format!("无效大小数值: {}", num_part))
+        })?;
+        return Ok(num * 1024 * 1024);
+    } else if s_lower.ends_with("gb") {
+        let num_part = &s[0..s.len() - 2];
+        let num: u64 = num_part.parse().map_err(|_| {
+            Error::ConfigParse(format!("无效大小数值: {}", num_part))
+        })?;
+        return Ok(num * 1024 * 1024 * 1024);
     }
 
     let last_char = s.chars().last().unwrap();

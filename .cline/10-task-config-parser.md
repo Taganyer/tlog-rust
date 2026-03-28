@@ -186,8 +186,8 @@ pub struct Config {
 - [x] 时间单位解析正确（ms/s/无单位）
 
 ### 完整配置测试
-- [x] 示例配置 `/home/taganyer/CLionProjects/tlog/auto_client.properties` 完整解析正确
-- [x] 示例配置 `/home/taganyer/CLionProjects/tlog/server.properties` 完整解析正确
+- [x] 示例配置 `/home/taganyer/CLionProjects/tlog/resource/auto_client.properties` 完整解析正确
+- [x] 示例配置 `/home/taganyer/CLionProjects/tlog/resource/server.properties` 完整解析正确
 - [x] 解析错误返回友好错误信息
 
 ### 边界测试

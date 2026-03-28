@@ -14,6 +14,7 @@
 #![deny(missing_docs)]
 
 pub mod config;
+pub mod config_parser;
 pub mod error;
 pub mod level;
 pub mod layout;
@@ -23,6 +24,7 @@ pub mod scheduler;
 pub mod appender;
 
 pub use config::{AppenderConfig, Config, LoggerConfig};
+pub use config_parser::ConfigParser;
 pub use error::{Error, Result};
 pub use level::LogLevel;
 pub use layout::{Layout, SimpleLayout, ISO8601TimeLayout, TTCCLayout, PatternLayout};

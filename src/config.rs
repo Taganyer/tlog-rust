@@ -171,17 +171,35 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let mut root = LoggerConfig::default();
-        root.name = "root".to_string();
-        root.level = Some(LogLevel::Info);
-        root.additivity = Some(true);
-
-        Self {
+        let mut appenders = HashMap::new();
+        // Add a default console appender
+        appenders.insert("console".to_string(), AppenderConfig {
+            name: "console".to_string(),
+            kind: "console".to_string(),
+            threshold: LogLevel::All,
+            layout: "simple".to_string(),
+            layout_pattern: None,
+            file_path: None,
+            max_file_size: None,
+            max_backup_index: None,
+            remote_addr: None,
+            buffer_size: None,
+            extras: HashMap::new(),
+        });
+        
+        let root = LoggerConfig {
+            name: "".to_string(),
+            level: Some(LogLevel::Info),
+            appenders: vec!["console".to_string()],
+            additivity: Some(true),
+        };
+        
+        Config {
             root,
             loggers: HashMap::new(),
-            appenders: HashMap::new(),
+            appenders,
             tcp_servers: HashMap::new(),
-            flush_interval_ms: 1000, // 1 second
+            flush_interval_ms: 5000,
         }
     }
 }
@@ -387,14 +405,17 @@ mod tests {
         let config = Config::default();
 
         assert_eq!(config.root.level, Some(LogLevel::Info));
-        assert_eq!(config.flush_interval_ms, 1000);
+        assert_eq!(config.flush_interval_ms, 5000);
         assert!(config.loggers.is_empty());
-        assert!(config.appenders.is_empty());
+        assert!(!config.appenders.is_empty());
+        assert!(config.appenders.contains_key("console"));
     }
 
     #[test]
     fn test_logger_inheritance() {
         let mut config = Config::new();
+        // 清空默认的根日志器appenders以便测试纯净继承
+        config.root.appenders.clear();
 
         let mut parent = LoggerConfig::new("com".to_string());
         parent.level = Some(LogLevel::Debug);
@@ -468,7 +489,7 @@ mod tests {
 
         let config = Config::new();
         assert_eq!(config.root.level, Some(LogLevel::Info));
-        assert_eq!(config.flush_interval_ms, 1000);
+        assert_eq!(config.flush_interval_ms, 5000);
     }
 
     #[test]

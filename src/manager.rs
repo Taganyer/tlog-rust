@@ -795,6 +795,11 @@ mod tests {
 
     #[test]
     fn test_flush_all() {
+        // 清空可能残留的全局状态
+        let mut guard = LOG_MANAGER.lock();
+        *guard = None;
+        drop(guard);
+        
         let config = Config::default();
         assert!(LogManager::init(config).is_ok());
         assert!(LogManager::flush_all().is_ok());

@@ -90,8 +90,6 @@ pub struct TcpAppenderScheduler {
     last_reconnect_time: Mutex<u64>,
     /// Minimum interval between reconnection attempts (milliseconds).
     min_reconnect_interval: u64,
-    /// send_mutex protects send operations and reconnection from scheduler thread
-    send_mutex: Mutex<()>,
 }
 
 impl TcpAppenderScheduler {
@@ -124,7 +122,12 @@ impl TcpAppenderScheduler {
         let socket = match TcpStream::connect_timeout(&server_addr, Duration::from_millis(500)) {
             Ok(socket) => {
                 eprintln!("Connected to {} successfully", server_addr);
-                Some(socket)
+                if let Err(_) = socket.shutdown(Shutdown::Read) {
+                    eprintln!("Failed to shutdown read side of socket");
+                    None
+                } else {
+                    Some(socket)
+                }
             }
             Err(_) => None,
         };
@@ -136,11 +139,9 @@ impl TcpAppenderScheduler {
             consumer: Mutex::new(consumer),
             last_reconnect_time: Mutex::new(0),
             min_reconnect_interval: min_reconnect_interval_ms,
-            send_mutex: Mutex::new(()),
         }
     }
 
-    /// Append serialized data to the buffer.
     /// Append serialized data to the buffer.
     ///
     /// This is called by the user thread from [`TcpAppender::append`].
@@ -212,6 +213,10 @@ impl TcpAppenderScheduler {
         match TcpStream::connect_timeout(&self.server_addr, Duration::from_millis(500)) {
             Ok(socket) => {
                 eprintln!("Connected to {} successfully", self.server_addr);
+                if let Err(_) = socket.shutdown(Shutdown::Read) {
+                    eprintln!("Failed to shutdown read side of socket");
+                    return Ok(false);
+                }
                 *socket_guard = Some(socket);
                 return Ok(true);
             }
@@ -222,22 +227,21 @@ impl TcpAppenderScheduler {
     }
 
     /// Handle a disconnection - clean up and clear buffer.
-    fn handle_disconnect(&self) {
+    fn handle_disconnect(
+        socket: &mut Option<TcpStream>,
+        consumer: &mut Consumer<u8, Arc<HeapRb<u8>>>,
+    ) {
         // 关闭socket，清空缓冲区
-        let mut socket_guard = self.socket.lock();
-        if let Some(socket) = socket_guard.take() {
-            let _ = socket.shutdown(Shutdown::Both);
-        }
+        let _ = socket.as_mut().unwrap().shutdown(Shutdown::Both);
+        *socket = None;
         // Clear the consumer
-        let mut consumer_guard = self.consumer.lock();
-        consumer_guard.clear();
+        consumer.clear();
     }
 
     /// Send all available data from the ring buffer to the socket.
     ///
     /// Must be called while holding `send_mutex`.
     fn send_buf(&self) -> io::Result<()> {
-        let _send_guard = self.send_mutex.lock();
         let mut socket_guard = self.socket.lock();
         let mut consumer_guard = self.consumer.lock();
 
@@ -260,7 +264,7 @@ impl TcpAppenderScheduler {
                 match socket.write(slice1) {
                     Ok(0) => {
                         // 连接被对端关闭
-                        self.handle_disconnect();
+                        Self::handle_disconnect(&mut socket_guard, &mut consumer_guard);
                         return Ok(());
                     }
                     Ok(sent) => {
@@ -276,7 +280,7 @@ impl TcpAppenderScheduler {
                     }
                     Err(e) => {
                         // 真正的断开
-                        self.handle_disconnect();
+                        Self::handle_disconnect(&mut socket_guard, &mut consumer_guard);
                         return Err(e);
                     }
                 }
@@ -291,7 +295,7 @@ impl TcpAppenderScheduler {
             if !slice2.is_empty() {
                 match socket.write(slice2) {
                     Ok(0) => {
-                        self.handle_disconnect();
+                        Self::handle_disconnect(&mut socket_guard, &mut consumer_guard);
                         return Ok(());
                     }
                     Ok(sent) => {
@@ -304,7 +308,7 @@ impl TcpAppenderScheduler {
                         break;
                     }
                     Err(e) => {
-                        self.handle_disconnect();
+                        Self::handle_disconnect(&mut socket_guard, &mut consumer_guard);
                         return Err(e);
                     }
                 }
@@ -328,26 +332,29 @@ impl TcpAppenderScheduler {
     ///
     /// Used for messages larger than the entire buffer capacity.
     fn send_directly(&self, data: &[u8]) -> Result<()> {
-        let _send_guard = self.send_mutex.lock();
         let mut socket_guard = self.socket.lock();
+        let mut consumer_guard = self.consumer.lock();
+
         let socket = socket_guard.as_mut();
         if socket.is_none() {
             return Ok(());
         }
+
         let socket = socket.unwrap();
         let mut pos = 0;
         while pos < data.len() {
             match socket.write(&data[pos..]) {
                 Ok(sent) => {
                     if sent == 0 {
-                        self.handle_disconnect();
+                        Self::handle_disconnect(&mut socket_guard, &mut consumer_guard);
+                        *socket_guard = None;
                         break;
                     }
                     pos += sent;
                 }
                 Err(e) => {
                     if e.kind() != io::ErrorKind::WouldBlock {
-                        self.handle_disconnect();
+                        Self::handle_disconnect(&mut socket_guard, &mut consumer_guard);
                         return Err(e.into());
                     }
                     break;
@@ -517,5 +524,390 @@ impl Appender for TcpAppender {
     /// Set a new threshold level.
     fn set_threshold(&self, level: LogLevel) {
         self.threshold.store(level as u8, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{LogLevel, LogRecord, scheduler::GlobalScheduler};
+    use std::io::Read;
+    use std::net::TcpListener;
+    use std::thread;
+    use std::time::Duration;
+
+    /// Helper to create a test server that accepts one connection and reads data
+    fn start_test_echo_server(port: u16) -> thread::JoinHandle<Vec<u8>> {
+        let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
+        let handle = thread::spawn(move || {
+            let mut buffer = Vec::new();
+            if let Ok((mut stream, _)) = listener.accept() {
+                stream
+                    .set_read_timeout(Some(Duration::from_millis(500)))
+                    .ok();
+                let _ = stream.read_to_end(&mut buffer);
+            }
+            drop(listener);
+            buffer
+        });
+        handle
+    }
+
+    #[test]
+    fn test_basic_send() {
+        let scheduler = GlobalScheduler::new(100);
+        let port = 19999;
+        let server_handle = start_test_echo_server(port);
+
+        thread::sleep(Duration::from_millis(100));
+
+        let appender = TcpAppender::new(&format!("127.0.0.1:{}", port), &scheduler).unwrap();
+
+        let record1 = LogRecord::new(
+            LogLevel::Info,
+            "test_logger".to_string(),
+            "Hello world from test".to_string(),
+        );
+        let record2 = LogRecord::new(
+            LogLevel::Error,
+            "test_logger".to_string(),
+            "Another error message".to_string(),
+        );
+
+        appender.append(&record1).unwrap();
+        appender.append(&record2).unwrap();
+
+        appender.flush().unwrap();
+
+        // Wait for all data to be sent
+        thread::sleep(Duration::from_millis(200));
+
+        // Join server thread and get the data
+        let received_data = server_handle.join().unwrap();
+
+        assert!(!received_data.is_empty());
+
+        // Deserialize and check
+        let mut cursor = std::io::Cursor::new(received_data);
+        let mut received_messages = Vec::new();
+        while let Ok(record) = bincode::deserialize_from::<_, WireRecord>(&mut cursor) {
+            received_messages.push(record);
+        }
+
+        assert_eq!(received_messages.len(), 2);
+        assert_eq!(received_messages[0].message, "Hello world from test");
+        assert_eq!(received_messages[1].message, "Another error message");
+    }
+
+    #[test]
+    fn test_level_filtering() {
+        let scheduler = GlobalScheduler::new(100);
+        let port = 20000;
+        let server_handle = start_test_echo_server(port);
+
+        thread::sleep(Duration::from_millis(100));
+
+        let appender = TcpAppender::new(&format!("127.0.0.1:{}", port), &scheduler).unwrap();
+        appender.set_threshold(LogLevel::Error);
+
+        let records: Vec<_> = [
+            LogLevel::Debug,
+            LogLevel::Info,
+            LogLevel::Warn,
+            LogLevel::Error,
+            LogLevel::Fatal,
+        ]
+        .into_iter()
+        .map(|level| LogRecord::new(level, "test".to_string(), format!("message_{level:?}")))
+        .collect();
+
+        for record in &records {
+            let _ = appender.append(record);
+        }
+
+        appender.flush().unwrap();
+        thread::sleep(Duration::from_millis(200));
+
+        let received_data = server_handle.join().unwrap();
+        let mut cursor = std::io::Cursor::new(received_data);
+        let mut received_messages = Vec::new();
+        while let Ok(record) = bincode::deserialize_from::<_, WireRecord>(&mut cursor) {
+            received_messages.push(record);
+        }
+
+        // Only Error and Fatal should pass
+        assert_eq!(received_messages.len(), 2);
+        assert!(
+            received_messages
+                .iter()
+                .any(|r| r.message.contains("Error"))
+        );
+        assert!(
+            received_messages
+                .iter()
+                .any(|r| r.message.contains("Fatal"))
+        );
+    }
+
+    #[test]
+    fn test_disconnect_drops_logs() {
+        let scheduler = GlobalScheduler::new(100);
+        let port = 20001;
+
+        // Start server, accept connection then close immediately
+        let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
+        let server_handle = thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                // Close immediately after accept to drop connection
+                drop(stream);
+            }
+            // Drop listener to close the port
+            drop(listener);
+        });
+
+        thread::sleep(Duration::from_millis(100));
+
+        let appender = TcpAppender::new(&format!("127.0.0.1:{port}"), &scheduler).unwrap();
+
+        // Wait for connection to drop
+        thread::sleep(Duration::from_millis(200));
+        server_handle.join().unwrap();
+
+        // Now connection is closed, send 100 messages - all should be dropped
+        for i in 0..1000 {
+            let record = LogRecord::new(LogLevel::Info, "test".to_string(), format!("dropped_{i}"));
+            let _ = appender.append(&record);
+        }
+
+        appender.flush().unwrap();
+
+        // Check that no logs accumulated - just verify no panic
+        // Now restart server and check reconnection works
+        let server_handle2 = start_test_echo_server(port);
+        thread::sleep(Duration::from_millis(1000)); // Enough for reconnect interval
+
+        // Flush triggers reconnect
+        appender.flush().unwrap();
+
+        // Send new message
+        let record = LogRecord::new(
+            LogLevel::Info,
+            "test".to_string(),
+            "after_reconnect".to_string(),
+        );
+        appender.append(&record).unwrap();
+
+        thread::sleep(Duration::from_millis(200));
+        appender.flush().unwrap();
+
+        let received_data = server_handle2.join().unwrap();
+        assert!(!received_data.is_empty());
+
+        let mut cursor = std::io::Cursor::new(received_data);
+        if let Ok(record) = bincode::deserialize_from::<_, WireRecord>(&mut cursor) {
+            assert_eq!(record.message, "after_reconnect");
+        } else {
+            panic!("Expected to receive the message after reconnect");
+        }
+    }
+
+    #[test]
+    fn test_min_reconnect_interval() {
+        let scheduler = GlobalScheduler::new(100);
+        let _port = 20002;
+        // No server is listening on this port
+
+        let appender = TcpAppender::with_options(
+            "127.0.0.1:20002".parse().unwrap(),
+            1024,
+            1000, // 1 second min interval
+            LogLevel::All,
+            &scheduler,
+        )
+        .unwrap();
+
+        // Connection fails on creation
+        // Try flushing multiple times quickly
+        // This test just verifies no panics and that the interval is respected
+        // We can't easily count attempts in user space, but just verify it doesn't
+        // panic or crash
+        let start = std::time::Instant::now();
+        while start.elapsed() < Duration::from_millis(1500) {
+            appender.flush().unwrap();
+            thread::sleep(Duration::from_millis(100));
+        }
+
+        // Test passes as long as we don't panic
+    }
+
+    #[test]
+    fn test_buffer_full_trigger_flush() {
+        let scheduler = GlobalScheduler::new(100);
+        let port = 20003;
+        let server_handle = start_test_echo_server(port);
+
+        thread::sleep(Duration::from_millis(100));
+
+        // Use small buffer to quickly fill it
+        let appender = TcpAppender::with_options(
+            "127.0.0.1:20003".parse().unwrap(),
+            512, // 512 byte small buffer
+            5000,
+            LogLevel::All,
+            &scheduler,
+        )
+        .unwrap();
+
+        // Send many small messages to fill the buffer, should trigger flush automatically
+        let mut expected_messages = Vec::new();
+        for i in 0..100 {
+            let msg = format!("test_message_{i}");
+            expected_messages.push(msg.clone());
+            let record = LogRecord::new(LogLevel::Info, "test".to_string(), msg);
+            appender.append(&record).unwrap();
+        }
+
+        appender.flush().unwrap();
+        thread::sleep(Duration::from_millis(300));
+
+        let received_data = server_handle.join().unwrap();
+        let mut cursor = std::io::Cursor::new(received_data);
+        let mut received = Vec::new();
+        while let Ok(record) = bincode::deserialize_from::<_, WireRecord>(&mut cursor) {
+            received.push(record.message);
+        }
+
+        // All 100 messages should be received
+        assert_eq!(received.len(), 100);
+        for (expected, actual) in expected_messages.iter().zip(received.iter()) {
+            assert_eq!(expected, actual);
+        }
+    }
+
+    #[test]
+    fn test_flush_residual_data() {
+        let scheduler = GlobalScheduler::new(100);
+        let port = 20004;
+        let server_handle = start_test_echo_server(port);
+
+        thread::sleep(Duration::from_millis(100));
+
+        // Large buffer, write a small amount of data that doesn't trigger auto-flush
+        let appender = TcpAppender::with_options(
+            "127.0.0.1:20004".parse().unwrap(),
+            65536, // 64KB buffer
+            5000,
+            LogLevel::All,
+            &scheduler,
+        )
+        .unwrap();
+
+        let record = LogRecord::new(
+            LogLevel::Info,
+            "test".to_string(),
+            "small_residual_message".to_string(),
+        );
+        appender.append(&record).unwrap();
+
+        // Data should still be in buffer until flush
+        appender.flush().unwrap();
+
+        thread::sleep(Duration::from_millis(200));
+        let received_data = server_handle.join().unwrap();
+        assert!(!received_data.is_empty());
+
+        let mut cursor = std::io::Cursor::new(received_data);
+        let record = bincode::deserialize_from::<_, WireRecord>(&mut cursor).unwrap();
+        assert_eq!(record.message, "small_residual_message");
+    }
+
+    #[test]
+    fn test_large_message_above_free_space() {
+        let scheduler = GlobalScheduler::new(100);
+        let port = 20005;
+        let server_handle = start_test_echo_server(port);
+
+        thread::sleep(Duration::from_millis(100));
+
+        // Buffer is 1000 bytes, large message is 500 bytes with some data already in buffer
+        let appender = TcpAppender::with_options(
+            "127.0.0.1:20005".parse().unwrap(),
+            1000,
+            5000,
+            LogLevel::All,
+            &scheduler,
+        )
+        .unwrap();
+
+        // Fill most of buffer first, leaving only ~200 bytes free
+        let small_msg = "x".repeat(100);
+        for _ in 0..8 {
+            let record = LogRecord::new(LogLevel::Info, "test".to_string(), small_msg.clone());
+            appender.append(&record).unwrap();
+        }
+
+        // Now send a large message that won't fit in remaining space
+        let large_msg = "y".repeat(500);
+        let record = LogRecord::new(LogLevel::Info, "test".to_string(), large_msg.clone());
+        appender.append(&record).unwrap();
+
+        appender.flush().unwrap();
+        thread::sleep(Duration::from_millis(300));
+
+        let received_data = server_handle.join().unwrap();
+        let mut cursor = std::io::Cursor::new(received_data);
+        let mut count = 0;
+        let mut found_large = false;
+        while let Ok(record) = bincode::deserialize_from::<_, WireRecord>(&mut cursor) {
+            count += 1;
+            if record.message == large_msg {
+                found_large = true;
+            }
+        }
+
+        assert_eq!(count, 9); // 8 small + 1 large
+        assert!(found_large, "Large message should be completely sent");
+    }
+
+    #[test]
+    fn test_larger_than_buffer_direct_send() {
+        let scheduler = GlobalScheduler::new(100);
+        let port = 20006;
+        let server_handle = start_test_echo_server(port);
+
+        thread::sleep(Duration::from_millis(100));
+
+        // Buffer is 1000 bytes, message is 2000 bytes - should go direct send
+        let appender = TcpAppender::with_options(
+            "127.0.0.1:20006".parse().unwrap(),
+            1000,
+            5000,
+            LogLevel::All,
+            &scheduler,
+        )
+        .unwrap();
+
+        // Create a large message bigger than the entire buffer
+        let large_msg = "z".repeat(2000);
+        let record = LogRecord::new(LogLevel::Info, "test".to_string(), large_msg.clone());
+        appender.append(&record).unwrap();
+
+        appender.flush().unwrap();
+        thread::sleep(Duration::from_millis(500));
+
+        let received_data = server_handle.join().unwrap();
+        assert!(!received_data.is_empty());
+
+        let mut cursor = std::io::Cursor::new(received_data);
+        let record = bincode::deserialize_from::<_, WireRecord>(&mut cursor).unwrap();
+        assert_eq!(record.message.len(), 2000);
+        assert_eq!(record.message, large_msg);
+    }
+
+    #[test]
+    fn test_tcp_appender_is_send_and_sync() {
+        // Verify TcpAppender is Send + Sync which is required by the trait
+        fn check_send_sync<T: Send + Sync>() {}
+        check_send_sync::<TcpAppender>();
     }
 }

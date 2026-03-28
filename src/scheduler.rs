@@ -6,7 +6,6 @@
 
 use std::sync::{Weak, Arc};
 use parking_lot::Mutex;
-#[cfg(feature = "tokio-scheduler")]
 use tokio::time::{Duration, interval};
 
 use crate::error::{Result};
@@ -39,24 +38,19 @@ pub trait Scheduler: Send + Sync {
 pub struct GlobalScheduler {
     schedulers: Arc<Mutex<Vec<Weak<dyn Scheduler>>>>,
     flush_interval_ms: u64,
-    #[cfg(feature = "tokio-scheduler")]
     handle: Option<tokio::task::JoinHandle<()>>,
-    #[cfg(feature = "tokio-scheduler")]
     shutdown_tx: Option<tokio::sync::mpsc::Sender<()>>,
 }
 
 impl GlobalScheduler {
     /// Create a new GlobalScheduler with the given flush interval in milliseconds.
     ///
-    /// The scheduler won't start automatically until `start()` is called
-    /// when the tokio feature is enabled.
+    /// The scheduler won't start automatically until `start()` is called.
     pub fn new(flush_interval_ms: u64) -> Self {
         GlobalScheduler {
             schedulers: Arc::new(Mutex::new(Vec::new())),
             flush_interval_ms,
-            #[cfg(feature = "tokio-scheduler")]
             handle: None,
-            #[cfg(feature = "tokio-scheduler")]
             shutdown_tx: None,
         }
     }
@@ -108,20 +102,16 @@ impl GlobalScheduler {
 
     /// Shutdown the scheduler and flush all remaining data.
     ///
-    /// When tokio feature is enabled, this stops the background
-    /// scheduling task and flushes all remaining schedulers.
+    /// This stops the background scheduling task and flushes all remaining schedulers.
     pub async fn shutdown(&mut self) -> Result<()> {
-        #[cfg(feature = "tokio-scheduler")]
-        {
-            // Send shutdown signal
-            if let Some(tx) = self.shutdown_tx.take() {
-                let _ = tx.send(()).await;
-            }
+        // Send shutdown signal
+        if let Some(tx) = self.shutdown_tx.take() {
+            let _ = tx.send(()).await;
+        }
 
-            // Wait for the background task to finish
-            if let Some(handle) = self.handle.take() {
-                let _ = handle.await;
-            }
+        // Wait for the background task to finish
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.await;
         }
 
         // Force flush all remaining schedulers
@@ -148,10 +138,8 @@ impl GlobalScheduler {
 
     /// Start the background periodic scheduling task.
     ///
-    /// This method only does something when the tokio feature
-    /// is enabled. It spawns a background task that periodically
+    /// This spawns a background task that periodically
     /// flushes all registered schedulers.
-    #[cfg(feature = "tokio-scheduler")]
     pub fn start(&mut self) {
         if self.handle.is_some() {
             // Already started
@@ -215,9 +203,7 @@ impl Clone for GlobalScheduler {
         GlobalScheduler {
             schedulers: self.schedulers.clone(),
             flush_interval_ms: self.flush_interval_ms,
-            #[cfg(feature = "tokio-scheduler")]
             handle: None, // Clones don't get the background handle
-            #[cfg(feature = "tokio-scheduler")]
             shutdown_tx: self.shutdown_tx.clone(),
         }
     }
@@ -236,7 +222,6 @@ impl Default for GlobalScheduler {
 // So no need for unsafe impl, Rust infers it automatically
 
 #[cfg(test)]
-#[cfg(feature = "tokio-scheduler")]
 mod tests {
     use super::*;
     use std::sync::Arc;
@@ -409,28 +394,5 @@ mod tests {
 
         assert!(mock_inner.shutdown_called.load(std::sync::atomic::Ordering::SeqCst));
         assert!(scheduler.is_empty());
-    }
-}
-
-#[cfg(test)]
-#[cfg(not(feature = "tokio-scheduler"))]
-mod tests_no_tokio {
-    use super::*;
-    use std::sync::Arc;
-
-    #[test]
-    fn test_no_tokio_compiles() {
-        let scheduler = GlobalScheduler::new(100);
-        assert!(scheduler.is_empty());
-
-        struct Mock;
-        impl Scheduler for Mock {
-            fn flush(&self) -> Result<()> { Ok(()) }
-        }
-
-        let mock: Arc<dyn Scheduler> = Arc::new(Mock);
-        scheduler.register(Arc::downgrade(&mock));
-        assert_eq!(scheduler.len(), 1);
-        scheduler.flush_all().unwrap();
     }
 }

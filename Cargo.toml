@@ -17,14 +17,14 @@ thiserror = "1.0"
 ringbuf = "0.3"
 once_cell = "1.18"
 atomic = "0.5"
-tokio = { version = "1", features = ["full"], optional = true }
+tokio = { version = "1", features = ["full"] }
 bincode = "1.3"
 
 [features]
-default = []
-tcp-server = ["tokio"]
-tokio-scheduler = ["tokio"]
-tokio-reload = ["tokio"]
+default = ["tokio-scheduler"]
+tcp-server = []
+tokio-scheduler = []
+tokio-reload = []
 
 [dev-dependencies]
 regex = "1.10"

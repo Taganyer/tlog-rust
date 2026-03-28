@@ -9,12 +9,12 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 #[cfg(feature = "tokio-reload")]
 use tokio::sync::mpsc;
 #[cfg(feature = "tokio-reload")]
-use tokio::time::{Duration as TokioDuration};
+use tokio::time::Duration as TokioDuration;
 
 use crate::appender::{
     Appender, CallbackAppender, ConsoleAppender, RollingFileAppender, TcpAppender,
@@ -40,21 +40,23 @@ static LOG_MANAGER: Lazy<Mutex<Option<LogManager>>> = Lazy::new(|| Mutex::new(No
 ///
 /// # 示例
 ///
-/// ```rust
-/// use tlog_rust::LogManager;
+/// ```
+/// use tlog_rust::{LogManager, Config};
+/// use tlog_rust::error::Result;
 ///
-/// // 从配置文件初始化
-/// LogManager::init_from_file("log.properties")?;
+/// # fn main() -> Result<()> {
+/// // 初始化
+/// let config = Config::default();
+/// LogManager::init(config)?;
 ///
 /// // 获取logger
 /// let root = LogManager::root_logger();
 /// let logger = LogManager::get_logger("com.example");
 ///
-/// // 输出日志
-/// logger.info("Hello, world!".to_string())?;
-///
-/// // 关闭所有日志
-/// LogManager::shutdown();
+/// // 关闭
+/// LogManager::shutdown_sync();
+/// # Ok(())
+/// # }
 /// ```
 pub struct LogManager {
     /// 配置
@@ -131,10 +133,13 @@ impl LogManager {
             let _ = manager.get_or_create_logger(name);
         }
 
-        // 启动调度器（如果启用tokio功能）
-        #[cfg(feature = "tokio-scheduler")]
-        {
+        // 启动调度器
+        if let Ok(_handle) = tokio::runtime::Handle::try_current() {
             manager.scheduler.start();
+        } else {
+            eprintln!(
+                "tlog: warning: No tokio runtime running, global scheduler not started. Automatic periodic flushing won't work."
+            );
         }
 
         *guard = Some(manager);

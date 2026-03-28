@@ -42,6 +42,28 @@ impl LogRecord {
         }
     }
 
+    /// Creates a new log record from fully customized information.
+    ///
+    /// This constructor is mainly used by the TCP server when reconstructing
+    /// records received from the network.
+    pub fn new_full(
+        level: LogLevel,
+        logger_name: String,
+        message: String,
+        timestamp: DateTime<Local>,
+        pid: u32,
+        tid: u64,
+    ) -> Self {
+        Self {
+            level,
+            logger_name,
+            message,
+            timestamp,
+            pid,
+            tid,
+        }
+    }
+
     /// Returns the log level of this record.
     pub fn level(&self) -> LogLevel {
         self.level

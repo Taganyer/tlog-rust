@@ -26,6 +26,9 @@ use crate::layout::{ISO8601TimeLayout, Layout, PatternLayout, SimpleLayout, TTCC
 use crate::logger::Logger;
 use crate::scheduler::GlobalScheduler;
 
+#[cfg(feature = "tcp-server")]
+use crate::server::{TcpServer, TcpServerManager};
+
 /// 全局LogManager单例
 static LOG_MANAGER: Lazy<Mutex<Option<LogManager>>> = Lazy::new(|| Mutex::new(None));
 
@@ -80,6 +83,9 @@ pub struct LogManager {
     /// 热重载关闭通道
     #[cfg(feature = "tokio-reload")]
     reload_shutdown_tx: Option<mpsc::Sender<()>>,
+    /// TCP servers manager (tcp-server feature enabled)
+    #[cfg(feature = "tcp-server")]
+    tcp_server_manager: Option<TcpServerManager>,
     /// 是否已关闭
     shutdown: bool,
 }
@@ -113,6 +119,8 @@ impl LogManager {
             reload_handle: None,
             #[cfg(feature = "tokio-reload")]
             reload_shutdown_tx: None,
+            #[cfg(feature = "tcp-server")]
+            tcp_server_manager: None,
             shutdown: false,
         };
 
@@ -136,10 +144,44 @@ impl LogManager {
         // 启动调度器
         if let Ok(_handle) = tokio::runtime::Handle::try_current() {
             manager.scheduler.start();
+
+            // 启动所有配置的TCP服务器
+            #[cfg(feature = "tcp-server")]
+            {
+                let mut server_manager = TcpServerManager::new();
+                for (_name, server_config) in &config.tcp_servers {
+                    if let Some(appender) = manager.appenders.get(&server_config.appender_name) {
+                        let appender = appender.clone();
+                        let server = match TcpServer::new(
+                            server_config.name.clone(),
+                            &server_config.local_addr,
+                            appender,
+                            server_config.buffer_size,
+                        ) {
+                            Ok(s) => s,
+                            Err(e) => {
+                                eprintln!("tlog: 启动TcpServer '{}' 失败: {}", server_config.name, e);
+                                continue;
+                            }
+                        };
+                        let rt = tokio::runtime::Handle::current();
+                        rt.block_on(async {
+                            if let Err(e) = server_manager.start_server(server).await {
+                                eprintln!("tlog: 启动TcpServer '{}' 失败: {}", server_config.name, e);
+                            }
+                        });
+                    }
+                }
+                manager.tcp_server_manager = Some(server_manager);
+            }
         } else {
             eprintln!(
                 "tlog: warning: No tokio runtime running, global scheduler not started. Automatic periodic flushing won't work."
             );
+            #[cfg(feature = "tcp-server")]
+            {
+                eprintln!("tlog: warning: No tokio runtime running, TCP servers won't be started.");
+            }
         }
 
         *guard = Some(manager);
@@ -295,6 +337,13 @@ impl LogManager {
 
         // 关闭调度器
         let _ = manager.scheduler.shutdown().await;
+
+        // 关闭TCP服务器
+        #[cfg(feature = "tcp-server")]
+        if let Some(mut server_manager) = manager.tcp_server_manager.take() {
+            let rt = tokio::runtime::Handle::current();
+            rt.block_on(server_manager.shutdown());
+        }
 
         // 标记为已关闭
         manager.shutdown = true;

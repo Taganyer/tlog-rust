@@ -590,6 +590,7 @@ dependencies = [
  "atomic",
  "bincode",
  "chrono",
+ "log",
  "once_cell",
  "parking_lot",
  "properties",

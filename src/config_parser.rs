@@ -8,7 +8,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
-use crate::config::{AppenderConfig, Config, LoggerConfig};
+use crate::config::{AppenderConfig, Config, LoggerConfig, TcpServerConfig};
 use crate::error::{Error, Result};
 use crate::level::LogLevel;
 
@@ -65,29 +65,30 @@ impl ConfigParser {
     /// 从读取器解析配置
     fn parse_reader<R: BufRead>(&mut self, reader: R) -> Result<Config> {
         let mut config = Config::default();
-        let mut appender_builder: HashMap<String, (String, HashMap<String, String>)> = HashMap::new();
-        let mut logger_builder: HashMap<String, (Option<LogLevel>, Vec<String>, Option<bool>)> = HashMap::new();
+    let mut appender_builder: HashMap<String, (String, HashMap<String, String>)> = HashMap::new();
+    let mut logger_builder: HashMap<String, (Option<LogLevel>, Vec<String>, Option<bool>)> = HashMap::new();
+    let mut server_builder: HashMap<String, (String, HashMap<String, String>)> = HashMap::new();
 
-        let mut line_num = 0;
-        for line in reader.lines() {
-            line_num += 1;
-            let line = match line {
-                Ok(l) => l,
-                Err(e) => {
-                    return Err(Error::ConfigParse(format!(
-                        "读取配置文件第{}行失败: {}",
-                        line_num, e
-                    )));
-                }
-            };
-
-            let line = line.trim();
-            // 忽略空行和注释
-            if line.is_empty() || line.starts_with('#') {
-                continue;
+    let mut line_num = 0;
+    for line in reader.lines() {
+        line_num += 1;
+        let line = match line {
+            Ok(l) => l,
+            Err(e) => {
+                return Err(Error::ConfigParse(format!(
+                    "读取配置文件第{}行失败: {}",
+                    line_num, e
+                )));
             }
+        };
 
-            if let Err(e) = self.parse_line(line, line_num, &mut config, &mut appender_builder, &mut logger_builder) {
+        let line = line.trim();
+        // 忽略空行和注释
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+
+        if let Err(e) = self.parse_line(line, line_num, &mut config, &mut appender_builder, &mut logger_builder, &mut server_builder) {
                 return Err(Error::ConfigParse(format!("第{}行: {}", line_num, e)));
             }
         }
@@ -113,6 +114,33 @@ impl ConfigParser {
             config.appenders.insert(name, appender_config);
         }
 
+        // 构建tcp server配置
+        for (name, (appender_name, params)) in server_builder {
+            let mut server_config = TcpServerConfig::default();
+            server_config.name = name.clone();
+            server_config.appender_name = appender_name.clone();
+
+            for (key, value) in params {
+                match key.as_str() {
+                    "local" | "Local" | "local_addr" => {
+                        server_config.local_addr = value.clone();
+                    }
+                    "FixedBufferSize" | "fixedBufferSize" | "fixed_buffer_size" => {
+                        if let Ok(size) = parse_size(&value) {
+                            server_config.buffer_size = size as usize;
+                        } else {
+                            self.add_warning(0, format!("TcpServer '{}' FixedBufferSize '{}' 无效，使用默认值", name, value));
+                        }
+                    }
+                    _ => {
+                        self.add_warning(0, format!("TcpServer '{}' 未知参数 '{}' 忽略", name, key));
+                    }
+                }
+            }
+
+            config.tcp_servers.insert(name, server_config);
+        }
+
         // 验证配置
         config.validate()?;
 
@@ -127,6 +155,7 @@ impl ConfigParser {
         config: &mut Config,
         appender_builder: &mut HashMap<String, (String, HashMap<String, String>)>,
         logger_builder: &mut HashMap<String, (Option<LogLevel>, Vec<String>, Option<bool>)>,
+        server_builder: &mut HashMap<String, (String, HashMap<String, String>)>,
     ) -> Result<()> {
         // 分割key和value
         let Some((key, value)) = split_key_value(line) else {
@@ -200,8 +229,30 @@ impl ConfigParser {
                 Ok(())
             }
             Some(&"server") => {
-                // TCP Server配置暂时记录警告，因为当前Config结构还不包含Server
-                self.add_warning(line_num, "Server配置暂不支持，忽略");
+                if key_parts.len() < 3 {
+                    self.add_warning(line_num, "server配置缺少名称，忽略");
+                    return Ok(());
+                }
+                let server_name = key_parts[2].to_string();
+                if key_parts.len() == 3 {
+                    // tlog.server.NAME=tlog::TcpServer appender_name
+                    let parts: Vec<&str> = value.split_whitespace().collect();
+                    if parts.len() < 2 {
+                        self.add_warning(line_num, format!("TcpServer {}缺少appender名称，忽略", server_name));
+                        return Ok(());
+                    }
+                    // parts[0] is "tlog::TcpServer", parts[1] is appender name
+                    let appender_name = parts[1].to_string();
+                    server_builder.entry(server_name.clone()).or_insert((appender_name, HashMap::new()));
+                } else {
+                    // tlog.server.NAME.KEY=value
+                    let sub_key = key_parts[3..].join(".");
+                    let entry = server_builder.entry(server_name.clone()).or_insert_with(|| {
+                        self.add_warning(line_num, format!("TcpServer {}尚未定义，已使用默认配置", server_name));
+                        (String::new(), HashMap::new())
+                    });
+                    entry.1.insert(sub_key, value.to_string());
+                }
                 Ok(())
             }
             _ => {

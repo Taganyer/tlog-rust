@@ -130,6 +130,30 @@ impl AppenderConfig {
     }
 }
 
+/// TCP服务器配置
+#[derive(Debug, Clone, PartialEq)]
+pub struct TcpServerConfig {
+    /// 服务器名称
+    pub name: String,
+    /// 转发到的Appender名称
+    pub appender_name: String,
+    /// 绑定的本地地址
+    pub local_addr: String,
+    /// 接收缓冲区大小
+    pub buffer_size: usize,
+}
+
+impl Default for TcpServerConfig {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            appender_name: String::new(),
+            local_addr: String::new(),
+            buffer_size: 1024 * 1024, // 1MB default
+        }
+    }
+}
+
 /// 日志系统的整体配置
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
@@ -139,6 +163,8 @@ pub struct Config {
     pub loggers: HashMap<String, LoggerConfig>,
     /// Appender 配置的映射表
     pub appenders: HashMap<String, AppenderConfig>,
+    /// TCP服务器配置的映射表
+    pub tcp_servers: HashMap<String, TcpServerConfig>,
     /// 自动刷新间隔，单位毫秒
     pub flush_interval_ms: u64,
 }
@@ -154,6 +180,7 @@ impl Default for Config {
             root,
             loggers: HashMap::new(),
             appenders: HashMap::new(),
+            tcp_servers: HashMap::new(),
             flush_interval_ms: 1000, // 1 second
         }
     }
@@ -248,6 +275,27 @@ impl Config {
                 return Err(Error::ConfigParse(format!(
                     "Appender '{}' 配置无效: {}",
                     name, e
+                )));
+            }
+        }
+
+        for (name, server) in &self.tcp_servers {
+            if server.appender_name.is_empty() {
+                return Err(Error::ConfigParse(format!(
+                    "TcpServer '{}' 未指定Appender名称",
+                    name
+                )));
+            }
+            if server.local_addr.is_empty() {
+                return Err(Error::ConfigParse(format!(
+                    "TcpServer '{}' 未指定local地址",
+                    name
+                )));
+            }
+            if !self.appenders.contains_key(&server.appender_name) {
+                return Err(Error::ConfigParse(format!(
+                    "TcpServer '{}' 指定的Appender '{}' 不存在",
+                    name, server.appender_name
                 )));
             }
         }

@@ -23,8 +23,10 @@ pub mod manager;
 pub mod record;
 pub mod scheduler;
 pub mod appender;
+#[cfg(feature = "tcp-server")]
+pub mod server;
 
-pub use config::{AppenderConfig, Config, LoggerConfig};
+pub use config::{AppenderConfig, Config, TcpServerConfig, LoggerConfig};
 pub use config_parser::ConfigParser;
 pub use error::{Error, Result};
 pub use level::LogLevel;
@@ -44,6 +46,8 @@ pub use appender::{
     TcpAppenderScheduler,
 };
 pub use manager::LogManager;
+#[cfg(feature = "tcp-server")]
+pub use server::{TcpServer, TcpServerManager};
 
 // Verify all types are Send + Sync
 #[allow(dead_code)]

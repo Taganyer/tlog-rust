@@ -52,10 +52,7 @@ mod tcp;
 pub use callback::{CallbackAppender, LogCallback};
 pub use console::{ConsoleAppender, ConsoleTarget};
 pub use rolling_file::{
-    RollingFile,
-    RollingFilePool,
-    RollingFileAppender,
+    RollingFile, RollingFileAppender, RollingFileAppenderBuilder, RollingFilePool,
     RollingFileScheduler,
-    RollingFileAppenderBuilder,
 };
 pub use tcp::{TcpAppender, TcpAppenderScheduler};

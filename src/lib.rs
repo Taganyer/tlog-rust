@@ -13,39 +13,32 @@
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod appender;
 pub mod config;
 pub mod config_parser;
 pub mod error;
-pub mod level;
 pub mod layout;
+pub mod level;
 pub mod logger;
 pub mod manager;
 pub mod record;
 pub mod scheduler;
-pub mod appender;
 #[cfg(feature = "tcp-server")]
 pub mod server;
 
-pub use config::{AppenderConfig, Config, TcpServerConfig, LoggerConfig};
+pub use appender::{
+    Appender, ConsoleAppender, ConsoleTarget, RollingFile, RollingFileAppender,
+    RollingFileAppenderBuilder, RollingFilePool, TcpAppender, TcpAppenderScheduler,
+};
+pub use config::{AppenderConfig, Config, LoggerConfig, TcpServerConfig};
 pub use config_parser::ConfigParser;
 pub use error::{Error, Result};
+pub use layout::{ISO8601TimeLayout, Layout, PatternLayout, SimpleLayout, TTCCLayout};
 pub use level::LogLevel;
-pub use layout::{Layout, SimpleLayout, ISO8601TimeLayout, TTCCLayout, PatternLayout};
 pub use logger::{Logger, find_parent_name};
+pub use manager::LogManager;
 pub use record::LogRecord;
 pub use scheduler::{GlobalScheduler, Scheduler};
-pub use appender::{
-    Appender, 
-    ConsoleAppender, 
-    ConsoleTarget,
-    RollingFile,
-    RollingFilePool, 
-    RollingFileAppender,
-    RollingFileAppenderBuilder,
-    TcpAppender,
-    TcpAppenderScheduler,
-};
-pub use manager::LogManager;
 #[cfg(feature = "tcp-server")]
 pub use server::{TcpServer, TcpServerManager};
 

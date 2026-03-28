@@ -4,10 +4,10 @@
 //! for logging messages. Loggers support hierarchical configuration, level
 //! filtering, and appender inheritance.
 
-use std::sync::Arc;
+use crate::appender::Appender;
 use crate::error::Result;
 use crate::{LogLevel, LogRecord};
-use crate::appender::Appender;
+use std::sync::Arc;
 
 /// The Logger struct is the main entry point for logging messages.
 ///
@@ -56,7 +56,12 @@ impl Logger {
     /// * `level` - Log level threshold
     /// * `additivity` - Whether to inherit appenders from parent
     /// * `parent` - Parent logger
-    pub fn new_child(name: String, level: LogLevel, additivity: bool, parent: Arc<Logger>) -> Arc<Self> {
+    pub fn new_child(
+        name: String,
+        level: LogLevel,
+        additivity: bool,
+        parent: Arc<Logger>,
+    ) -> Arc<Self> {
         let mut logger = Self::new(name, level, additivity);
         logger.parent = Some(parent);
         Arc::new(logger)
@@ -149,10 +154,10 @@ impl Logger {
         }
 
         // If additivity is enabled and we have a parent, dispatch there too
-        if self.additivity {
-            if let Some(parent) = &self.parent {
-                parent.dispatch(record)?;
-            }
+        if self.additivity
+            && let Some(parent) = &self.parent
+        {
+            parent.dispatch(record)?;
         }
 
         Ok(())
@@ -164,10 +169,10 @@ impl Logger {
             appender.flush()?;
         }
 
-        if self.additivity {
-            if let Some(parent) = &self.parent {
-                parent.flush()?;
-            }
+        if self.additivity
+            && let Some(parent) = &self.parent
+        {
+            parent.flush()?;
         }
 
         Ok(())
@@ -223,10 +228,10 @@ pub fn find_parent_name(name: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::appender::{CallbackAppender, LogCallback};
     use crate::LogLevel;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use crate::appender::{CallbackAppender, LogCallback};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
 
     #[test]
@@ -309,11 +314,7 @@ mod tests {
         root_logger.add_appender(appender_root);
         let root_logger = Arc::new(root_logger);
 
-        let mut child_logger = Logger::new(
-            "com.example".to_string(),
-            LogLevel::All,
-            true,
-        );
+        let mut child_logger = Logger::new("com.example".to_string(), LogLevel::All, true);
         child_logger.set_parent(Arc::clone(&root_logger));
         child_logger.add_appender(appender_child);
         let child_logger = Arc::new(child_logger);
@@ -323,7 +324,10 @@ mod tests {
         assert_eq!(counter_root.load(Ordering::SeqCst), 1);
         assert_eq!(counter_child.load(Ordering::SeqCst), 1);
         // Total 2 calls
-        assert_eq!(counter_root.load(Ordering::SeqCst) + counter_child.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            counter_root.load(Ordering::SeqCst) + counter_child.load(Ordering::SeqCst),
+            2
+        );
     }
 
     #[test]
@@ -364,7 +368,10 @@ mod tests {
         assert_eq!(counter_root.load(Ordering::SeqCst), 0);
         assert_eq!(counter_child.load(Ordering::SeqCst), 1);
         // Total 1 call
-        assert_eq!(counter_root.load(Ordering::SeqCst) + counter_child.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            counter_root.load(Ordering::SeqCst) + counter_child.load(Ordering::SeqCst),
+            1
+        );
     }
 
     #[test]

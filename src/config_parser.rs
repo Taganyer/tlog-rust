@@ -12,6 +12,9 @@ use crate::config::{AppenderConfig, Config, LoggerConfig, TcpServerConfig};
 use crate::error::{Error, Result};
 use crate::level::LogLevel;
 
+// Type alias for logger builder entry: (level, appender_names, additivity)
+type LoggerBuilderEntry = (Option<LogLevel>, Vec<String>, Option<bool>);
+
 /// 配置解析器，负责从文件或字符串解析tlog配置
 #[derive(Debug, Default)]
 pub struct ConfigParser {
@@ -65,30 +68,38 @@ impl ConfigParser {
     /// 从读取器解析配置
     fn parse_reader<R: BufRead>(&mut self, reader: R) -> Result<Config> {
         let mut config = Config::default();
-    let mut appender_builder: HashMap<String, (String, HashMap<String, String>)> = HashMap::new();
-    let mut logger_builder: HashMap<String, (Option<LogLevel>, Vec<String>, Option<bool>)> = HashMap::new();
-    let mut server_builder: HashMap<String, (String, HashMap<String, String>)> = HashMap::new();
+        let mut appender_builder: HashMap<String, (String, HashMap<String, String>)> =
+            HashMap::new();
+        let mut logger_builder: HashMap<String, LoggerBuilderEntry> = HashMap::new();
+        let mut server_builder: HashMap<String, (String, HashMap<String, String>)> = HashMap::new();
 
-    let mut line_num = 0;
-    for line in reader.lines() {
-        line_num += 1;
-        let line = match line {
-            Ok(l) => l,
-            Err(e) => {
-                return Err(Error::ConfigParse(format!(
-                    "读取配置文件第{}行失败: {}",
-                    line_num, e
-                )));
+        let mut line_num = 0;
+        for line in reader.lines() {
+            line_num += 1;
+            let line = match line {
+                Ok(l) => l,
+                Err(e) => {
+                    return Err(Error::ConfigParse(format!(
+                        "读取配置文件第{}行失败: {}",
+                        line_num, e
+                    )));
+                }
+            };
+
+            let line = line.trim();
+            // 忽略空行和注释
+            if line.is_empty() || line.starts_with('#') {
+                continue;
             }
-        };
 
-        let line = line.trim();
-        // 忽略空行和注释
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-
-        if let Err(e) = self.parse_line(line, line_num, &mut config, &mut appender_builder, &mut logger_builder, &mut server_builder) {
+            if let Err(e) = self.parse_line(
+                line,
+                line_num,
+                &mut config,
+                &mut appender_builder,
+                &mut logger_builder,
+                &mut server_builder,
+            ) {
                 return Err(Error::ConfigParse(format!("第{}行: {}", line_num, e)));
             }
         }
@@ -116,9 +127,11 @@ impl ConfigParser {
 
         // 构建tcp server配置
         for (name, (appender_name, params)) in server_builder {
-            let mut server_config = TcpServerConfig::default();
-            server_config.name = name.clone();
-            server_config.appender_name = appender_name.clone();
+            let mut server_config = TcpServerConfig {
+                name: name.clone(),
+                appender_name: appender_name.clone(),
+                ..Default::default()
+            };
 
             for (key, value) in params {
                 match key.as_str() {
@@ -129,11 +142,20 @@ impl ConfigParser {
                         if let Ok(size) = parse_size(&value) {
                             server_config.buffer_size = size as usize;
                         } else {
-                            self.add_warning(0, format!("TcpServer '{}' FixedBufferSize '{}' 无效，使用默认值", name, value));
+                            self.add_warning(
+                                0,
+                                format!(
+                                    "TcpServer '{}' FixedBufferSize '{}' 无效，使用默认值",
+                                    name, value
+                                ),
+                            );
                         }
                     }
                     _ => {
-                        self.add_warning(0, format!("TcpServer '{}' 未知参数 '{}' 忽略", name, key));
+                        self.add_warning(
+                            0,
+                            format!("TcpServer '{}' 未知参数 '{}' 忽略", name, key),
+                        );
                     }
                 }
             }
@@ -154,7 +176,7 @@ impl ConfigParser {
         line_num: usize,
         config: &mut Config,
         appender_builder: &mut HashMap<String, (String, HashMap<String, String>)>,
-        logger_builder: &mut HashMap<String, (Option<LogLevel>, Vec<String>, Option<bool>)>,
+        logger_builder: &mut HashMap<String, LoggerBuilderEntry>,
         server_builder: &mut HashMap<String, (String, HashMap<String, String>)>,
     ) -> Result<()> {
         // 分割key和value
@@ -203,16 +225,24 @@ impl ConfigParser {
                     // tlog.appender.NAME=type [args]
                     let parts: Vec<&str> = value.split_whitespace().collect();
                     if parts.is_empty() {
-                        self.add_warning(line_num, format!("appender {}类型为空，忽略", appender_name));
+                        self.add_warning(
+                            line_num,
+                            format!("appender {}类型为空，忽略", appender_name),
+                        );
                         return Ok(());
                     }
                     let type_name = parts[0].to_string();
-                    appender_builder.entry(appender_name).or_insert((type_name, HashMap::new()));
+                    appender_builder
+                        .entry(appender_name)
+                        .or_insert((type_name, HashMap::new()));
                 } else {
                     // tlog.appender.NAME.KEY=value
                     let sub_key = key_parts[3..].join(".");
                     let entry = appender_builder.entry(appender_name).or_insert_with(|| {
-                        self.add_warning(line_num, format!("appender {}尚未定义类型，已使用默认类型", key_parts[2]));
+                        self.add_warning(
+                            line_num,
+                            format!("appender {}尚未定义类型，已使用默认类型", key_parts[2]),
+                        );
                         ("unknown".to_string(), HashMap::new())
                     });
                     entry.1.insert(sub_key, value.to_string());
@@ -238,19 +268,29 @@ impl ConfigParser {
                     // tlog.server.NAME=tlog::TcpServer appender_name
                     let parts: Vec<&str> = value.split_whitespace().collect();
                     if parts.len() < 2 {
-                        self.add_warning(line_num, format!("TcpServer {}缺少appender名称，忽略", server_name));
+                        self.add_warning(
+                            line_num,
+                            format!("TcpServer {}缺少appender名称，忽略", server_name),
+                        );
                         return Ok(());
                     }
                     // parts[0] is "tlog::TcpServer", parts[1] is appender name
                     let appender_name = parts[1].to_string();
-                    server_builder.entry(server_name.clone()).or_insert((appender_name, HashMap::new()));
+                    server_builder
+                        .entry(server_name.clone())
+                        .or_insert((appender_name, HashMap::new()));
                 } else {
                     // tlog.server.NAME.KEY=value
                     let sub_key = key_parts[3..].join(".");
-                    let entry = server_builder.entry(server_name.clone()).or_insert_with(|| {
-                        self.add_warning(line_num, format!("TcpServer {}尚未定义，已使用默认配置", server_name));
-                        (String::new(), HashMap::new())
-                    });
+                    let entry = server_builder
+                        .entry(server_name.clone())
+                        .or_insert_with(|| {
+                            self.add_warning(
+                                line_num,
+                                format!("TcpServer {}尚未定义，已使用默认配置", server_name),
+                            );
+                            (String::new(), HashMap::new())
+                        });
                     entry.1.insert(sub_key, value.to_string());
                 }
                 Ok(())
@@ -291,7 +331,7 @@ impl ConfigParser {
         &mut self,
         logger_name: &str,
         value: &str,
-        logger_builder: &mut HashMap<String, (Option<LogLevel>, Vec<String>, Option<bool>)>,
+        logger_builder: &mut HashMap<String, LoggerBuilderEntry>,
     ) {
         let parts = split_list(value);
         let mut level = None;
@@ -302,7 +342,10 @@ impl ConfigParser {
             if let Ok(parsed_level) = parts[0].parse::<LogLevel>() {
                 level = Some(parsed_level);
             } else if !parts[0].is_empty() {
-                self.add_warning(0, format!("logger'{}'级别'{}'无效，忽略", logger_name, parts[0]));
+                self.add_warning(
+                    0,
+                    format!("logger'{}'级别'{}'无效，忽略", logger_name, parts[0]),
+                );
             }
 
             // 剩余部分是appender名称
@@ -314,7 +357,10 @@ impl ConfigParser {
         }
 
         // 更新或插入logger配置
-        let entry = logger_builder.entry(logger_name.to_string()).or_insert((None, Vec::new(), None));
+        let entry =
+            logger_builder
+                .entry(logger_name.to_string())
+                .or_insert((None, Vec::new(), None));
         if level.is_some() {
             entry.0 = level;
         }
@@ -328,9 +374,12 @@ impl ConfigParser {
         &mut self,
         logger_name: &str,
         additivity: bool,
-        logger_builder: &mut HashMap<String, (Option<LogLevel>, Vec<String>, Option<bool>)>,
+        logger_builder: &mut HashMap<String, LoggerBuilderEntry>,
     ) {
-        let entry = logger_builder.entry(logger_name.to_string()).or_insert((None, Vec::new(), None));
+        let entry =
+            logger_builder
+                .entry(logger_name.to_string())
+                .or_insert((None, Vec::new(), None));
         entry.2 = Some(additivity);
     }
 
@@ -341,20 +390,34 @@ impl ConfigParser {
                 if let Ok(level) = value.parse::<LogLevel>() {
                     appender.threshold = level;
                 } else {
-                    self.add_warning(0, format!("appender '{}' threshold '{}' 无效，使用默认值", appender.name, value));
+                    self.add_warning(
+                        0,
+                        format!(
+                            "appender '{}' threshold '{}' 无效，使用默认值",
+                            appender.name, value
+                        ),
+                    );
                 }
             }
             "FixedBufferSize" | "fixedBufferSize" | "fixed_buffer_size" => {
                 if let Ok(size) = parse_size(value) {
                     appender.buffer_size = Some(size as usize);
                 } else {
-                    self.add_warning(0, format!("appender '{}' FixedBufferSize '{}' 无效，使用默认值", appender.name, value));
+                    self.add_warning(
+                        0,
+                        format!(
+                            "appender '{}' FixedBufferSize '{}' 无效，使用默认值",
+                            appender.name, value
+                        ),
+                    );
                 }
             }
             "layout" => {
                 appender.layout = normalize_layout(value);
             }
-            "layout.ConversionPattern" | "layout.conversionPattern" | "layout.conversion_pattern" => {
+            "layout.ConversionPattern"
+            | "layout.conversionPattern"
+            | "layout.conversion_pattern" => {
                 appender.layout_pattern = Some(value.to_string());
             }
             "File" | "file" => {
@@ -364,14 +427,26 @@ impl ConfigParser {
                 if let Ok(size) = parse_size(value) {
                     appender.max_file_size = Some(size);
                 } else {
-                    self.add_warning(0, format!("appender '{}' MaxFileSize '{}' 无效，使用默认值", appender.name, value));
+                    self.add_warning(
+                        0,
+                        format!(
+                            "appender '{}' MaxFileSize '{}' 无效，使用默认值",
+                            appender.name, value
+                        ),
+                    );
                 }
             }
             "MaxBackupIndex" | "maxBackupIndex" | "max_backup_index" => {
                 if let Ok(index) = value.parse::<u32>() {
                     appender.max_backup_index = Some(index);
                 } else {
-                    self.add_warning(0, format!("appender '{}' MaxBackupIndex '{}' 无效，使用默认值", appender.name, value));
+                    self.add_warning(
+                        0,
+                        format!(
+                            "appender '{}' MaxBackupIndex '{}' 无效，使用默认值",
+                            appender.name, value
+                        ),
+                    );
                 }
             }
             "RemoteAddr" | "remoteAddr" | "remote_addr" | "addr" | "remote" => {
@@ -406,7 +481,7 @@ fn split_key_value(line: &str) -> Option<(&str, &str)> {
 /// 分割列表（逗号或空格分割）
 fn split_list(value: &str) -> Vec<String> {
     value
-        .split(|c| c == ',' || c == ' ')
+        .split([',', ' '])
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
@@ -426,21 +501,21 @@ fn parse_size(s: &str) -> Result<u64> {
     let s_lower = s.to_ascii_lowercase();
     if s_lower.ends_with("kb") {
         let num_part = &s[0..s.len() - 2];
-        let num: u64 = num_part.parse().map_err(|_| {
-            Error::ConfigParse(format!("无效大小数值: {}", num_part))
-        })?;
+        let num: u64 = num_part
+            .parse()
+            .map_err(|_| Error::ConfigParse(format!("无效大小数值: {}", num_part)))?;
         return Ok(num * 1024);
     } else if s_lower.ends_with("mb") {
         let num_part = &s[0..s.len() - 2];
-        let num: u64 = num_part.parse().map_err(|_| {
-            Error::ConfigParse(format!("无效大小数值: {}", num_part))
-        })?;
+        let num: u64 = num_part
+            .parse()
+            .map_err(|_| Error::ConfigParse(format!("无效大小数值: {}", num_part)))?;
         return Ok(num * 1024 * 1024);
     } else if s_lower.ends_with("gb") {
         let num_part = &s[0..s.len() - 2];
-        let num: u64 = num_part.parse().map_err(|_| {
-            Error::ConfigParse(format!("无效大小数值: {}", num_part))
-        })?;
+        let num: u64 = num_part
+            .parse()
+            .map_err(|_| Error::ConfigParse(format!("无效大小数值: {}", num_part)))?;
         return Ok(num * 1024 * 1024 * 1024);
     }
 
@@ -448,9 +523,9 @@ fn parse_size(s: &str) -> Result<u64> {
     match last_char.to_ascii_lowercase() {
         'k' | 'm' | 'g' => {
             let num_part = &s[0..s.len() - 1];
-            let num: u64 = num_part.parse().map_err(|_| {
-                Error::ConfigParse(format!("无效大小数值: {}", num_part))
-            })?;
+            let num: u64 = num_part
+                .parse()
+                .map_err(|_| Error::ConfigParse(format!("无效大小数值: {}", num_part)))?;
             let multiplier = match last_char.to_ascii_lowercase() {
                 'k' => 1024,
                 'm' => 1024 * 1024,
@@ -461,9 +536,9 @@ fn parse_size(s: &str) -> Result<u64> {
         }
         _ => {
             // 无单位，直接解析
-            let num: u64 = s.parse().map_err(|_| {
-                Error::ConfigParse(format!("无效大小数值: {}", s))
-            })?;
+            let num: u64 = s
+                .parse()
+                .map_err(|_| Error::ConfigParse(format!("无效大小数值: {}", s)))?;
             Ok(num)
         }
     }
@@ -491,11 +566,7 @@ fn parse_time(s: &str) -> u64 {
     }
 
     // 无单位尝试直接解析为毫秒
-    if let Ok(num) = s.parse::<u64>() {
-        num
-    } else {
-        500 // 解析失败返回默认
-    }
+    s.parse::<u64>().unwrap_or(500)
 }
 
 /// 解析布尔值
@@ -513,7 +584,8 @@ fn normalize_type(full_type: &str) -> String {
             .to_string()
     } else {
         // 已经是短名称，直接转为小写处理
-        full_type.to_lowercase()
+        full_type
+            .to_lowercase()
             .replace("appender", "")
             .trim()
             .to_string()
@@ -524,13 +596,11 @@ fn normalize_type(full_type: &str) -> String {
 fn normalize_layout(layout_type: &str) -> String {
     // 如果是tlog::XxxLayout格式，提取XxxLayout转为小写
     if let Some((_, name)) = layout_type.rsplit_once("::") {
-        name.to_lowercase()
-            .replace("layout", "")
-            .trim()
-            .to_string()
+        name.to_lowercase().replace("layout", "").trim().to_string()
     } else {
         // 已经是短名称，直接处理
-        layout_type.to_lowercase()
+        layout_type
+            .to_lowercase()
             .replace("layout", "")
             .trim()
             .to_string()
@@ -550,8 +620,8 @@ mod tests {
         assert_eq!(parse_size("4K").unwrap(), 4 * 1024);
         assert_eq!(parse_size("4k").unwrap(), 4 * 1024);
         // M单位
-        assert_eq!(parse_size("1M").unwrap(), 1 * 1024 * 1024);
-        assert_eq!(parse_size("1m").unwrap(), 1 * 1024 * 1024);
+        assert_eq!(parse_size("1M").unwrap(), 1024 * 1024);
+        assert_eq!(parse_size("1m").unwrap(), 1024 * 1024);
         // G单位
         assert_eq!(parse_size("2G").unwrap(), 2 * 1024 * 1024 * 1024);
         // 错误情况
@@ -576,13 +646,13 @@ mod tests {
 
     #[test]
     fn test_parse_bool() {
-        assert_eq!(parse_bool("true"), true);
-        assert_eq!(parse_bool("True"), true);
-        assert_eq!(parse_bool("yes"), true);
-        assert_eq!(parse_bool("1"), true);
-        assert_eq!(parse_bool("false"), false);
-        assert_eq!(parse_bool("no"), false);
-        assert_eq!(parse_bool("0"), false);
+        assert!(parse_bool("true"));
+        assert!(parse_bool("True"));
+        assert!(parse_bool("yes"));
+        assert!(parse_bool("1"));
+        assert!(!parse_bool("false"));
+        assert!(!parse_bool("no"));
+        assert!(!parse_bool("0"));
     }
 
     #[test]
@@ -594,7 +664,10 @@ mod tests {
 
     #[test]
     fn test_split_list() {
-        assert_eq!(split_list("ALL, STDOUT, FILE"), vec!["ALL", "STDOUT", "FILE"]);
+        assert_eq!(
+            split_list("ALL, STDOUT, FILE"),
+            vec!["ALL", "STDOUT", "FILE"]
+        );
         assert_eq!(split_list("ALL STDOUT FILE"), vec!["ALL", "STDOUT", "FILE"]);
         assert_eq!(split_list("ALL,STDOUT,FILE"), vec!["ALL", "STDOUT", "FILE"]);
         assert!(split_list("").is_empty());

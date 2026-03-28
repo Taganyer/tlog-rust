@@ -45,6 +45,6 @@
   - `cargo publish --dry-run` 成功，可正常发布到crates.io
 
 ## 交付要求
-- 项目可直接发布到crates.io
+- 项目可直接发布到crates.io（测试即可，不用正式发布）
 - 文档完整清晰
 - 代码干净无警告

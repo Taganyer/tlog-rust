@@ -131,7 +131,7 @@ impl LogManager {
         manager.loggers.insert("".to_string(), root);
 
         // 预创建所有已配置的logger
-        for (name, _) in &config.loggers {
+        for name in config.loggers.keys() {
             // create_logger会自动处理层级关系
             let _ = manager.get_or_create_logger(name);
         }
@@ -144,7 +144,7 @@ impl LogManager {
             #[cfg(feature = "tcp-server")]
             {
                 let mut server_manager = TcpServerManager::new();
-                for (_name, server_config) in &config.tcp_servers {
+                for server_config in config.tcp_servers.values() {
                     if let Some(appender) = manager.appenders.get(&server_config.appender_name) {
                         let appender = appender.clone();
                         let server = match TcpServer::new(
@@ -155,14 +155,20 @@ impl LogManager {
                         ) {
                             Ok(s) => s,
                             Err(e) => {
-                                eprintln!("tlog: 启动TcpServer '{}' 失败: {}", server_config.name, e);
+                                eprintln!(
+                                    "tlog: 启动TcpServer '{}' 失败: {}",
+                                    server_config.name, e
+                                );
                                 continue;
                             }
                         };
                         let rt = tokio::runtime::Handle::current();
                         rt.block_on(async {
                             if let Err(e) = server_manager.start_server(server).await {
-                                eprintln!("tlog: 启动TcpServer '{}' 失败: {}", server_config.name, e);
+                                eprintln!(
+                                    "tlog: 启动TcpServer '{}' 失败: {}",
+                                    server_config.name, e
+                                );
                             }
                         });
                     }
@@ -217,10 +223,10 @@ impl LogManager {
         manager.config_path = Some(path.clone());
 
         // 获取最后修改时间
-        if let Ok(metadata) = fs::metadata(&path) {
-            if let Ok(modified) = metadata.modified() {
-                manager.last_modified = Some(modified);
-            }
+        if let Ok(metadata) = fs::metadata(&path)
+            && let Ok(modified) = metadata.modified()
+        {
+            manager.last_modified = Some(modified);
         }
 
         Ok(())
@@ -270,7 +276,7 @@ impl LogManager {
         manager.scheduler.flush_all()?;
 
         // 再刷新所有logger中的所有appender
-        for (_, logger) in &manager.loggers {
+        for logger in manager.loggers.values() {
             logger.flush()?;
         }
 
@@ -280,73 +286,55 @@ impl LogManager {
     /// 关闭整个日志系统
     ///
     /// 关闭过程：
-    /// 1. 先停止配置热重载（如果启动了）
-    /// 2. 停止调度器
-    /// 3. 刷新所有缓冲日志
-    /// 4. 释放所有资源
+    /// 1. 先取出热重载任务句柄，这样在释放锁之后再等待它完成
+    ///    避免在持有锁时等待导致死锁
     ///
     /// 关闭后仍然可以获取logger，但写入日志不会panic，只是不会输出。
     pub async fn shutdown() {
-        // 先取出热重载任务句柄，这样在释放锁之后再等待它完成
-        // 避免在持有锁时等待导致死锁
+        // Step 1: Get reload handle out of the lock first
         let reload_handle = {
             let mut guard = LOG_MANAGER.lock();
-            let manager = match guard.as_mut() {
-                Some(m) => m,
-                None => return,
-            };
-
-            if manager.shutdown {
-                return;
+            match guard.as_mut() {
+                Some(m) if !m.shutdown => m.reload_handle.take(),
+                _ => None,
             }
-
-            // 发送关闭信号并取出句柄
-            let _ = manager.reload_shutdown_tx.take();
-            manager.reload_handle.take()
         };
 
-        // 在锁外等待热重载任务完成，这样不会阻塞锁
+        // Wait outside of lock - fixes await_holding_lock
         if let Some(handle) = reload_handle {
             let _ = handle.await;
         }
 
-        // 现在获取锁完成剩下的关闭工作
-        let mut guard = LOG_MANAGER.lock();
-        let manager = match guard.as_mut() {
-            Some(m) => m,
-            None => return,
+        // Step 2: Do all other work with proper lock handling
+        // Take ownership of the entire LogManager out of the lock
+        // This works because we're going to drop it anyway
+        let mut manager = match LOG_MANAGER.lock().take() {
+            Some(m) if !m.shutdown => {
+                // Flush while we still have it
+                let _ = m.scheduler.flush_all();
+                for logger in m.loggers.values() {
+                    let _ = logger.flush();
+                }
+                m
+            }
+            Some(_) | None => return,
         };
 
-        if manager.shutdown {
-            return;
-        }
+        // Mark as shutdown now that we own it
+        manager.shutdown = true;
 
-        // 先刷新所有调度器中的任务
-        let _ = manager.scheduler.flush_all();
-
-        // 再刷新所有logger中的所有appender
-        for (_, logger) in &manager.loggers {
-            let _ = logger.flush();
-        }
-
-        // 关闭调度器
+        // Close scheduler outside the lock - safe, we own it
         let _ = manager.scheduler.shutdown().await;
 
-        // 关闭TCP服务器
+        // Close TCP servers outside the lock
         #[cfg(feature = "tcp-server")]
         if let Some(mut server_manager) = manager.tcp_server_manager.take() {
             let rt = tokio::runtime::Handle::current();
             rt.block_on(server_manager.shutdown());
         }
 
-        // 标记为已关闭
-        manager.shutdown = true;
-
-        // 清空所有引用
-        manager.loggers.clear();
-        manager.appenders.clear();
-
-        *guard = None;
+        // Just drop it - everything is already cleaned up
+        drop(manager);
     }
 
     /// 关闭整个日志系统（同步版本）
@@ -365,7 +353,7 @@ impl LogManager {
         let _ = manager.scheduler.flush_all();
 
         // 再刷新所有logger中的所有appender
-        for (_, logger) in &manager.loggers {
+        for logger in manager.loggers.values() {
             let _ = logger.flush();
         }
 
@@ -410,10 +398,10 @@ impl LogManager {
         let modified = metadata.modified()?;
 
         // 如果没有修改，不需要重载
-        if let Some(last_modified) = manager.last_modified {
-            if modified <= last_modified {
-                return Ok(());
-            }
+        if let Some(last_modified) = manager.last_modified
+            && modified <= last_modified
+        {
+            return Ok(());
         }
 
         // 更新最后修改时间
@@ -697,27 +685,26 @@ impl LogManager {
         // 更新已存在appender的threshold级别
         // 不添加新appender、logger或修改其他配置
         for (name, new_logger_config) in &new_config.loggers {
-            if let Some(exists_logger) = self.loggers.get(name) {
-                if let Some(new_level) = new_logger_config.level {
-                    // Arc::try_unwrap 只有当前我们是唯一持有者时才能成功，现在我们持有全局锁，所以肯定成功
-                    if let Ok(mut exists_logger) = Arc::try_unwrap(exists_logger.clone()) {
-                        exists_logger.set_level(new_level);
-                        let arc = Arc::new(exists_logger);
-                        self.loggers.insert(name.clone(), arc);
-                    }
+            if let Some(exists_logger) = self.loggers.get(name)
+                && let Some(new_level) = new_logger_config.level
+            {
+                // Arc::try_unwrap 只有当前我们是唯一持有者时才能成功，现在我们持有全局锁，所以肯定成功
+                if let Ok(mut exists_logger) = Arc::try_unwrap(exists_logger.clone()) {
+                    exists_logger.set_level(new_level);
+                    let arc = Arc::new(exists_logger);
+                    self.loggers.insert(name.clone(), arc);
                 }
             }
         }
 
         // 更新根logger级别
-        if let Some(new_level) = new_config.root.level {
-            if let Some(root) = self.loggers.get("") {
-                if let Ok(mut root_owned) = Arc::try_unwrap(root.clone()) {
-                    root_owned.set_level(new_level);
-                    let arc = Arc::new(root_owned);
-                    self.loggers.insert("".to_string(), arc);
-                }
-            }
+        if let Some(new_level) = new_config.root.level
+            && let Some(root) = self.loggers.get("")
+            && let Ok(mut root_owned) = Arc::try_unwrap(root.clone())
+        {
+            root_owned.set_level(new_level);
+            let arc = Arc::new(root_owned);
+            self.loggers.insert("".to_string(), arc);
         }
 
         // 更新已存在appender的threshold级别
@@ -753,6 +740,12 @@ mod tests {
 
     #[test]
     fn test_init_default() {
+        // 清空可能残留的全局状态
+        {
+            let mut guard = LOG_MANAGER.lock();
+            *guard = None;
+        }
+
         let config = Config::default();
         assert!(LogManager::init(config).is_ok());
 
@@ -768,22 +761,35 @@ mod tests {
 
     #[test]
     fn test_lazy_creation() {
+        // 清空可能残留的全局状态
+        {
+            let mut guard = LOG_MANAGER.lock();
+            *guard = None;
+        }
+
         let config = Config::default();
         LogManager::init(config).unwrap();
 
         // 惰性创建不存在的logger
         let _logger = LogManager::get_logger("com.example.app");
         // 应该已经创建并缓存
-        let mut guard = LOG_MANAGER.lock();
-        let manager = guard.as_mut().unwrap();
-        assert!(manager.loggers.contains_key("com.example.app"));
-        drop(guard);
+        {
+            let mut guard = LOG_MANAGER.lock();
+            let manager = guard.as_mut().unwrap();
+            assert!(manager.loggers.contains_key("com.example.app"));
+        }
 
         LogManager::shutdown_sync();
     }
 
     #[test]
     fn test_double_init_fails() {
+        // 清空可能残留的全局状态
+        {
+            let mut guard = LOG_MANAGER.lock();
+            *guard = None;
+        }
+
         let config1 = Config::default();
         assert!(LogManager::init(config1).is_ok());
 
@@ -796,10 +802,11 @@ mod tests {
     #[test]
     fn test_flush_all() {
         // 清空可能残留的全局状态
-        let mut guard = LOG_MANAGER.lock();
-        *guard = None;
-        drop(guard);
-        
+        {
+            let mut guard = LOG_MANAGER.lock();
+            *guard = None;
+        }
+
         let config = Config::default();
         assert!(LogManager::init(config).is_ok());
         assert!(LogManager::flush_all().is_ok());

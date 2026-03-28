@@ -4,15 +4,15 @@
 //! to the console (stdout or stderr). It supports both synchronous and
 //! asynchronous modes with a ring buffer for asynchronous operation.
 
+use atomic::Atomic;
+use once_cell::sync::Lazy;
+use once_cell::sync::OnceCell;
+use parking_lot::Mutex;
+use ringbuf::ring_buffer::RbBase;
+use ringbuf::{HeapRb, Rb};
 use std::io::{self, Write};
 use std::ops::DerefMut;
 use std::sync::Arc;
-use once_cell::sync::Lazy;
-use parking_lot::Mutex;
-use ringbuf::{HeapRb, Rb};
-use ringbuf::ring_buffer::RbBase;
-use atomic::Atomic;
-use once_cell::sync::OnceCell;
 
 use crate::appender::Appender;
 use crate::error::Result;
@@ -64,7 +64,7 @@ impl Clone for ConsoleAppender {
         // For Atomic<LogLevel>, we need to manually clone it
         // by reading the current value and creating a new Atomic
         let threshold = Atomic::new(self.threshold.load(std::sync::atomic::Ordering::Acquire));
-        
+
         Self {
             target: self.target,
             threshold,
@@ -83,7 +83,7 @@ impl Clone for ConsoleAppender {
                     cell
                 }
                 None => OnceCell::new(),
-            }
+            },
         }
     }
 }
@@ -250,7 +250,7 @@ impl Appender for ConsoleAppender {
         // Read all available bytes from the buffer
         let len = buffer.len();
         let mut bytes = Vec::with_capacity(len);
-        let _consumed = buffer.pop_slice(&mut bytes);
+        buffer.pop_slice(&mut bytes);
         drop(buffer_guard);
 
         if !bytes.is_empty() {
@@ -267,7 +267,8 @@ impl Appender for ConsoleAppender {
     }
 
     fn set_threshold(&self, level: LogLevel) {
-        self.threshold.store(level, std::sync::atomic::Ordering::Release);
+        self.threshold
+            .store(level, std::sync::atomic::Ordering::Release);
     }
 }
 
@@ -290,6 +291,12 @@ mod tests {
 
     #[test]
     fn test_level_filtering() {
+        // Reset singleton for this test
+        {
+            let mut guard = STDOUT_INSTANCE.lock();
+            *guard = None;
+        }
+
         let scheduler = GlobalScheduler::default();
         let appender = ConsoleAppender::get_or_create(
             ConsoleTarget::Stdout,
@@ -330,6 +337,14 @@ mod tests {
 
     #[test]
     fn test_singleton() {
+        // Reset singleton for this test
+        {
+            let mut guard = STDOUT_INSTANCE.lock();
+            *guard = None;
+            let mut guard_stderr = STDERR_INSTANCE.lock();
+            *guard_stderr = None;
+        }
+
         let scheduler = GlobalScheduler::default();
         let appender1 = ConsoleAppender::get_or_create(
             ConsoleTarget::Stdout,
@@ -397,11 +412,7 @@ mod tests {
         // Write messages that fit in buffer
         for i in 0..5 {
             let msg = format!("async {i}\n");
-            let record = LogRecord::new(
-                LogLevel::Info,
-                "test".to_string(),
-                msg,
-            );
+            let record = LogRecord::new(LogLevel::Info, "test".to_string(), msg);
             assert!(appender.append(&record).is_ok());
         }
 
@@ -427,11 +438,7 @@ mod tests {
         // This should trigger automatic flushing when full
         for i in 0..20 {
             let msg = format!("large message number {} that will fill buffer\n", i);
-            let record = LogRecord::new(
-                LogLevel::Info,
-                "test".to_string(),
-                msg,
-            );
+            let record = LogRecord::new(LogLevel::Info, "test".to_string(), msg);
             assert!(appender.append(&record).is_ok());
         }
 

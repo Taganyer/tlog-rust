@@ -22,19 +22,19 @@ pub trait Layout: Send + Sync {
     fn clone_box(&self) -> Box<dyn Layout>;
 }
 
-/// Implement Clone for Box<dyn Layout>.
+/// Implement Clone for `Box<dyn Layout>`.
 impl Clone for Box<dyn Layout> {
     fn clone(&self) -> Self {
         self.clone_box()
     }
 }
 
-mod simple;
 mod iso8601;
-mod ttcc;
 mod pattern;
+mod simple;
+mod ttcc;
 
-pub use simple::SimpleLayout;
 pub use iso8601::ISO8601TimeLayout;
-pub use ttcc::TTCCLayout;
 pub use pattern::PatternLayout;
+pub use simple::SimpleLayout;
+pub use ttcc::TTCCLayout;

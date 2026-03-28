@@ -3,8 +3,8 @@
 //! This is the simplest layout that formats output as:
 //! `LEVEL - message`
 
-use crate::layout::Layout;
 use crate::LogRecord;
+use crate::layout::Layout;
 
 /// Simple layout that formats output as: `LEVEL - message`.
 ///

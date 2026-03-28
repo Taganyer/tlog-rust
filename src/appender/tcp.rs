@@ -122,7 +122,7 @@ impl TcpAppenderScheduler {
         let socket = match TcpStream::connect_timeout(&server_addr, Duration::from_millis(500)) {
             Ok(socket) => {
                 eprintln!("Connected to {} successfully", server_addr);
-                if let Err(_) = socket.shutdown(Shutdown::Read) {
+                if socket.shutdown(Shutdown::Read).is_err() {
                     eprintln!("Failed to shutdown read side of socket");
                     None
                 } else {
@@ -213,16 +213,15 @@ impl TcpAppenderScheduler {
         match TcpStream::connect_timeout(&self.server_addr, Duration::from_millis(500)) {
             Ok(socket) => {
                 eprintln!("Connected to {} successfully", self.server_addr);
-                if let Err(_) = socket.shutdown(Shutdown::Read) {
+                if socket.shutdown(Shutdown::Read).is_err() {
                     eprintln!("Failed to shutdown read side of socket");
-                    return Ok(false);
+                    Ok(false)
+                } else {
+                    *socket_guard = Some(socket);
+                    Ok(true)
                 }
-                *socket_guard = Some(socket);
-                return Ok(true);
             }
-            Err(_) => {
-                return Ok(false);
-            }
+            Err(_) => Ok(false),
         }
     }
 
@@ -539,7 +538,8 @@ mod tests {
     /// Helper to create a test server that accepts one connection and reads data
     fn start_test_echo_server(port: u16) -> thread::JoinHandle<Vec<u8>> {
         let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
-        let handle = thread::spawn(move || {
+
+        thread::spawn(move || {
             let mut buffer = Vec::new();
             if let Ok((mut stream, _)) = listener.accept() {
                 stream
@@ -549,8 +549,7 @@ mod tests {
             }
             drop(listener);
             buffer
-        });
-        handle
+        })
     }
 
     #[test]

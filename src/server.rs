@@ -220,17 +220,12 @@ async fn handle_connection(
                 // Still try to deserialize anything in buffer
                 if !buffer.is_empty() {
                     let mut cursor = std::io::Cursor::new(&buffer);
-                    loop {
-                        match bincode::deserialize_from::<_, WireRecord>(&mut cursor) {
-                            Ok(wire) => {
-                                let record: LogRecord = wire.into();
-                                if record.level() != LogLevel::Off {
-                                    if let Err(e) = appender.append(&record) {
-                                        error!("Failed to append record: {}", e);
-                                    }
-                                }
-                            }
-                            Err(_) => break,
+                    while let Ok(wire) = bincode::deserialize_from::<_, WireRecord>(&mut cursor) {
+                        let record: LogRecord = wire.into();
+                        if record.level() != LogLevel::Off
+                            && let Err(e) = appender.append(&record)
+                        {
+                            error!("Failed to append record: {}", e);
                         }
                     }
                 }
@@ -244,22 +239,14 @@ async fn handle_connection(
                 let mut cursor = std::io::Cursor::new(&buffer);
                 let mut deserialized_count = 0;
 
-                loop {
-                    match bincode::deserialize_from::<_, WireRecord>(&mut cursor) {
-                        Ok(wire) => {
-                            let record: LogRecord = wire.into();
-                            if record.level() != LogLevel::Off {
-                                if let Err(e) = appender.append(&record) {
-                                    error!("Failed to append record: {}", e);
-                                }
-                            }
-                            deserialized_count += 1;
-                        }
-                        Err(_) => {
-                            // Either incomplete or error - stop here
-                            break;
-                        }
+                while let Ok(wire) = bincode::deserialize_from::<_, WireRecord>(&mut cursor) {
+                    let record: LogRecord = wire.into();
+                    if record.level() != LogLevel::Off
+                        && let Err(e) = appender.append(&record)
+                    {
+                        error!("Failed to append record: {}", e);
                     }
+                    deserialized_count += 1;
                 }
 
                 // If we deserialized some complete records, remove them from buffer

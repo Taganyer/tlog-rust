@@ -4,11 +4,11 @@
 //! of asynchronous appenders, ensuring buffered logs are flushed periodically
 //! even when no new logs are coming in.
 
-use std::sync::{Weak, Arc};
 use parking_lot::Mutex;
+use std::sync::{Arc, Weak};
 use tokio::time::{Duration, interval};
 
-use crate::error::{Result};
+use crate::error::Result;
 
 /// Trait for schedulable tasks that need periodic flushing.
 ///
@@ -71,9 +71,9 @@ impl GlobalScheduler {
         let mut schedulers = self.schedulers.lock();
         let ptr_sched = scheduler.as_ptr();
         let original_len = schedulers.len();
-        
+
         schedulers.retain(|s| !std::ptr::addr_eq(s.as_ptr(), ptr_sched));
-        
+
         schedulers.len() < original_len
     }
 
@@ -84,7 +84,7 @@ impl GlobalScheduler {
     pub fn flush_all(&self) -> Result<()> {
         let mut schedulers = self.schedulers.lock();
         let mut i = 0;
-        
+
         while i < schedulers.len() {
             match schedulers[i].upgrade() {
                 Some(sched) => {
@@ -96,7 +96,7 @@ impl GlobalScheduler {
                 }
             }
         }
-        
+
         Ok(())
     }
 
@@ -238,7 +238,8 @@ mod tests {
 
         impl Scheduler for MockScheduler {
             fn flush(&self) -> Result<()> {
-                self.flushed.store(true, std::sync::atomic::Ordering::SeqCst);
+                self.flushed
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
                 Ok(())
             }
         }
@@ -258,7 +259,7 @@ mod tests {
     #[tokio::test]
     async fn test_auto_cleanup() {
         let scheduler = Arc::new(GlobalScheduler::new(100));
-        
+
         struct MockScheduler;
 
         impl Scheduler for MockScheduler {
@@ -280,7 +281,7 @@ mod tests {
     #[tokio::test]
     async fn test_periodic_flush() {
         let scheduler = Arc::new(GlobalScheduler::new(50));
-        
+
         #[derive(Default)]
         struct MockScheduler {
             count: std::sync::atomic::AtomicUsize,
@@ -313,14 +314,15 @@ mod tests {
     #[tokio::test]
     async fn test_manual_wake() {
         let scheduler = GlobalScheduler::new(1000);
-        
+
         struct MockScheduler {
             flushed: std::sync::atomic::AtomicBool,
         }
 
         impl Scheduler for MockScheduler {
             fn flush(&self) -> Result<()> {
-                self.flushed.store(true, std::sync::atomic::Ordering::SeqCst);
+                self.flushed
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
                 Ok(())
             }
         }
@@ -350,7 +352,9 @@ mod tests {
                 for _ in 0..NUM_PER_THREAD {
                     struct Mock;
                     impl Scheduler for Mock {
-                        fn flush(&self) -> Result<()> { Ok(()) }
+                        fn flush(&self) -> Result<()> {
+                            Ok(())
+                        }
                     }
                     let mock: Arc<dyn Scheduler> = Arc::new(Mock);
                     scheduler_clone.register(Arc::downgrade(&mock));
@@ -369,7 +373,7 @@ mod tests {
     #[tokio::test]
     async fn test_shutdown_flushes_all() {
         let mut scheduler = GlobalScheduler::new(1000);
-        
+
         #[derive(Default)]
         struct MockScheduler {
             shutdown_called: std::sync::atomic::AtomicBool,
@@ -381,7 +385,8 @@ mod tests {
             }
 
             fn shutdown(&self) -> Result<()> {
-                self.shutdown_called.store(true, std::sync::atomic::Ordering::SeqCst);
+                self.shutdown_called
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
                 Ok(())
             }
         }
@@ -392,7 +397,11 @@ mod tests {
         scheduler.start();
         scheduler.shutdown().await.unwrap();
 
-        assert!(mock_inner.shutdown_called.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(
+            mock_inner
+                .shutdown_called
+                .load(std::sync::atomic::Ordering::SeqCst)
+        );
         assert!(scheduler.is_empty());
     }
 }

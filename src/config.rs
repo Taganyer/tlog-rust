@@ -5,10 +5,10 @@
 
 use std::collections::HashMap;
 
-use crate::{LogLevel, LogRecord, Result, Error};
+use crate::{Error, LogLevel, LogRecord, Result};
 
 /// 单个日志器的配置
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct LoggerConfig {
     /// 日志器名称
     pub name: String,
@@ -18,17 +18,6 @@ pub struct LoggerConfig {
     pub appenders: Vec<String>,
     /// 是否继承父日志器的Appender，如果为None则继承父日志器设置
     pub additivity: Option<bool>,
-}
-
-impl Default for LoggerConfig {
-    fn default() -> Self {
-        Self {
-            name: String::new(),
-            level: None,
-            appenders: Vec::new(),
-            additivity: None,
-        }
-    }
 }
 
 impl LoggerConfig {
@@ -110,19 +99,15 @@ impl AppenderConfig {
     /// 根据 Appender 类型检查必填字段是否存在
     pub fn validate(&self) -> Result<()> {
         match self.kind.as_str() {
-            "rolling_file" => {
-                if self.file_path.is_none() {
-                    return Err(Error::ConfigParse(
-                        "rolling_file appender 需要 'file_path' 字段".to_string()
-                    ));
-                }
+            "rolling_file" if self.file_path.is_none() => {
+                return Err(Error::ConfigParse(
+                    "rolling_file appender 需要 'file_path' 字段".to_string(),
+                ));
             }
-            "tcp" => {
-                if self.remote_addr.is_none() {
-                    return Err(Error::ConfigParse(
-                        "tcp appender 需要 'remote_addr' 字段".to_string()
-                    ));
-                }
+            "tcp" if self.remote_addr.is_none() => {
+                return Err(Error::ConfigParse(
+                    "tcp appender 需要 'remote_addr' 字段".to_string(),
+                ));
             }
             _ => {}
         }
@@ -173,27 +158,30 @@ impl Default for Config {
     fn default() -> Self {
         let mut appenders = HashMap::new();
         // Add a default console appender
-        appenders.insert("console".to_string(), AppenderConfig {
-            name: "console".to_string(),
-            kind: "console".to_string(),
-            threshold: LogLevel::All,
-            layout: "simple".to_string(),
-            layout_pattern: None,
-            file_path: None,
-            max_file_size: None,
-            max_backup_index: None,
-            remote_addr: None,
-            buffer_size: None,
-            extras: HashMap::new(),
-        });
-        
+        appenders.insert(
+            "console".to_string(),
+            AppenderConfig {
+                name: "console".to_string(),
+                kind: "console".to_string(),
+                threshold: LogLevel::All,
+                layout: "simple".to_string(),
+                layout_pattern: None,
+                file_path: None,
+                max_file_size: None,
+                max_backup_index: None,
+                remote_addr: None,
+                buffer_size: None,
+                extras: HashMap::new(),
+            },
+        );
+
         let root = LoggerConfig {
             name: "".to_string(),
             level: Some(LogLevel::Info),
             appenders: vec!["console".to_string()],
             additivity: Some(true),
         };
-        
+
         Config {
             root,
             loggers: HashMap::new(),
@@ -429,7 +417,9 @@ mod tests {
         let mut grandchild = LoggerConfig::new("com.example.app".to_string());
         grandchild.appenders.push("grandchild".to_string());
         grandchild.additivity = Some(true);
-        config.loggers.insert("com.example.app".to_string(), grandchild);
+        config
+            .loggers
+            .insert("com.example.app".to_string(), grandchild);
 
         // 获取孙子的配置
         let effective = config.get_logger_config("com.example.app");
@@ -437,10 +427,17 @@ mod tests {
         // 应该继承 child 的级别 (Error)，而不是 parent 的 (Debug)
         assert_eq!(effective.level.unwrap(), LogLevel::Error);
         // 因为 additivity 为 true，应该包含父级和当前的 appenders
-        assert_eq!(effective.appenders, vec!["parent".to_string(), "grandchild".to_string()]);
+        assert_eq!(
+            effective.appenders,
+            vec!["parent".to_string(), "grandchild".to_string()]
+        );
 
         // 测试 additivity 为 false
-        config.loggers.get_mut("com.example.app").unwrap().additivity = Some(false);
+        config
+            .loggers
+            .get_mut("com.example.app")
+            .unwrap()
+            .additivity = Some(false);
         let effective = config.get_logger_config("com.example.app");
         // 应该只包含孙子自己的 appenders，不包含父级的
         assert_eq!(effective.appenders, vec!["grandchild".to_string()]);

@@ -12,11 +12,11 @@
 //! - `%P` - Process ID
 //! - `%T` - Thread ID
 
-use crate::layout::Layout;
 use crate::LogRecord;
+use crate::layout::Layout;
 
 /// Format modifier that controls width and truncation.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 struct FormatModifier {
     /// Minimum width, left pad with spaces if content shorter.
     /// If negative, right pad with spaces.
@@ -25,32 +25,23 @@ struct FormatModifier {
     max_width: Option<usize>,
 }
 
-impl Default for FormatModifier {
-    fn default() -> Self {
-        Self {
-            min_width: None,
-            max_width: None,
-        }
-    }
-}
-
 impl FormatModifier {
     /// Apply modifier to the content string.
     fn apply(&self, content: &str) -> String {
         let mut result = content.to_string();
 
         // Truncate if needed
-        if let Some(max) = self.max_width {
-            if result.chars().count() > max {
-                result = result.chars().take(max).collect();
-            }
+        if let Some(max) = self.max_width
+            && result.chars().count() > max
+        {
+            result = result.chars().take(max).collect();
         }
 
         // Pad if needed
         if let Some(min) = self.min_width {
             let char_count = result.chars().count();
-            if char_count < min.abs() as usize {
-                let pad = " ".repeat((min.abs() as usize) - char_count);
+            if char_count < min.unsigned_abs() as usize {
+                let pad = " ".repeat((min.unsigned_abs() as usize) - char_count);
                 if min >= 0 {
                     // Left pad: %10c -> left pad to 10 chars, pad goes on the left
                     // So:  pad + content
@@ -268,7 +259,7 @@ impl PatternLayout {
         start_pos: usize,
     ) -> Result<String, PatternParseError> {
         let mut format = String::new();
-        while let Some((_, c)) = chars.next() {
+        for (_, c) in chars.by_ref() {
             if c == '}' {
                 return Ok(format);
             }
@@ -327,8 +318,6 @@ impl Layout for PatternLayout {
         Box::new(self.clone())
     }
 }
-
-
 
 #[cfg(test)]
 mod tests {
@@ -391,7 +380,11 @@ mod tests {
         let record = LogRecord::new(LogLevel::Info, "test".into(), "msg".into());
         let output = layout.format(&record);
         // Should output something like "2026-03-27"
-        assert!(regex::Regex::new(r"^\d{4}-\d{2}-\d{2}$").unwrap().is_match(&output));
+        assert!(
+            regex::Regex::new(r"^\d{4}-\d{2}-\d{2}$")
+                .unwrap()
+                .is_match(&output)
+        );
     }
 
     #[test]
@@ -433,11 +426,7 @@ mod tests {
     #[test]
     fn test_full_pattern() {
         let layout = PatternLayout::new("%d{%Y-%m-%d %H:%M:%S} [%T] %p %c - %m%n").unwrap();
-        let record = LogRecord::new(
-            LogLevel::Debug,
-            "root".into(),
-            "Hello, tlog".into(),
-        );
+        let record = LogRecord::new(LogLevel::Debug, "root".into(), "Hello, tlog".into());
         let output = layout.format(&record);
 
         // Check that the output contains all expected parts
@@ -449,8 +438,9 @@ mod tests {
 
         // Check the format matches
         let re = regex::Regex::new(
-            r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \[\d+\] DEBUG root - Hello, tlog\n$"
-        ).unwrap();
+            r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \[\d+\] DEBUG root - Hello, tlog\n$",
+        )
+        .unwrap();
         assert!(re.is_match(&output));
     }
 
@@ -466,6 +456,10 @@ mod tests {
         let record = LogRecord::new(LogLevel::Info, "test".into(), "msg".into());
         let output = layout.format(&record);
         // Should have 3 digits for milliseconds after the dot
-        assert!(regex::Regex::new(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$").unwrap().is_match(&output));
+        assert!(
+            regex::Regex::new(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$")
+                .unwrap()
+                .is_match(&output)
+        );
     }
 }

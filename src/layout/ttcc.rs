@@ -3,8 +3,8 @@
 //! This layout provides full featured format:
 //! `YYYY-MM-DD HH:MM:SS,mmm [tid] LEVEL name - message`
 
-use crate::layout::Layout;
 use crate::LogRecord;
+use crate::layout::Layout;
 
 /// TTCC layout that includes time, thread, level, logger name and message.
 ///
@@ -64,8 +64,9 @@ mod tests {
         let output = layout.format(&record);
         // Verify the pattern matches expected structure
         let re = Regex::new(
-            r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} \[\d+\] \w+ \w+ - Hello, tlog$"
-        ).unwrap();
+            r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} \[\d+\] \w+ \w+ - Hello, tlog$",
+        )
+        .unwrap();
         assert!(re.is_match(&output));
 
         // Verify that tid matches the record's tid

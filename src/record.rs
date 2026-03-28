@@ -3,8 +3,8 @@
 //! This module defines the [`LogRecord`] struct which contains
 //! all information about a log message.
 
-use chrono::{DateTime, Local};
 use crate::LogLevel;
+use chrono::{DateTime, Local};
 
 /// A log record containing all information about a log message.
 #[derive(Debug, Clone)]

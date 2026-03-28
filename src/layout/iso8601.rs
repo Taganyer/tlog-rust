@@ -3,8 +3,8 @@
 //! This layout formats output with ISO8601 timestamp:
 //! `YYYY-MM-DDTHH:MM:SS message`
 
-use crate::layout::Layout;
 use crate::LogRecord;
+use crate::layout::Layout;
 
 /// ISO8601 time layout that formats output as: `YYYY-MM-DDTHH:MM:SS message`.
 ///

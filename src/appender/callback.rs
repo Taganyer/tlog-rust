@@ -3,8 +3,8 @@
 //! This module provides [`CallbackAppender`] which allows users to process
 //! log messages through a custom callback function.
 
-use crate::error::Result;
 use crate::appender::Appender;
+use crate::error::Result;
 use crate::{LogLevel, LogRecord};
 
 /// Log message callback type.
@@ -118,15 +118,16 @@ impl Appender for CallbackAppender {
     }
 
     fn set_threshold(&self, level: LogLevel) {
-        self.threshold.store(level as u8, std::sync::atomic::Ordering::Relaxed);
+        self.threshold
+            .store(level as u8, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use crate::LogLevel;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn test_callback_called_for_each_log() {
@@ -140,11 +141,8 @@ mod tests {
 
         // Write 100 log messages
         for i in 0..100 {
-            let record = LogRecord::new(
-                LogLevel::Info,
-                "test".to_string(),
-                format!("message {}", i),
-            );
+            let record =
+                LogRecord::new(LogLevel::Info, "test".to_string(), format!("message {}", i));
             appender.append(&record).unwrap();
         }
 
@@ -178,7 +176,10 @@ mod tests {
         appender.append(&record).unwrap();
 
         assert_eq!(*received_level.lock().unwrap(), Some(expected_level));
-        assert_eq!(*received_message.lock().unwrap(), Some(expected_message.to_string()));
+        assert_eq!(
+            *received_message.lock().unwrap(),
+            Some(expected_message.to_string())
+        );
     }
 
     #[test]

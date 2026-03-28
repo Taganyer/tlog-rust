@@ -4,8 +4,11 @@ version = "0.1.0"
 edition = "2024"
 description = "A high-performance, thread-safe logging library for Rust"
 license = "MIT"
-keywords = ["logging", "log", "logger"]
+keywords = ["logging", "log", "logger", "async", "rolling-file"]
 categories = ["logging"]
+repository = "https://github.com/taganyer/tlog-rust"
+homepage = "https://github.com/taganyer/tlog-rust"
+documentation = "https://docs.rs/tlog-rust"
 
 [dependencies]
 properties = "0.1"

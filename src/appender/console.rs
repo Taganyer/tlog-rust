@@ -59,6 +59,35 @@ pub struct ConsoleAppender {
     scheduler: OnceCell<Arc<ConsoleScheduler>>,
 }
 
+impl Clone for ConsoleAppender {
+    fn clone(&self) -> Self {
+        // For Atomic<LogLevel>, we need to manually clone it
+        // by reading the current value and creating a new Atomic
+        let threshold = Atomic::new(self.threshold.load(std::sync::atomic::Ordering::Acquire));
+        
+        Self {
+            target: self.target,
+            threshold,
+            is_async: self.is_async,
+            // For Mutex<HeapRb<u8>>, we need to create a new buffer with same capacity
+            buffer: self.buffer.as_ref().map(|b| {
+                let guard = b.lock();
+                Mutex::new(HeapRb::new(guard.capacity()))
+            }),
+            // For OnceCell<Arc<...>>, we can clone the Arc if it exists
+            // If it doesn't exist, leave it as empty
+            scheduler: match self.scheduler.get() {
+                Some(s) => {
+                    let cell = OnceCell::new();
+                    let _ = cell.set(s.clone());
+                    cell
+                }
+                None => OnceCell::new(),
+            }
+        }
+    }
+}
+
 /// Internal scheduler wrapper that implements the Scheduler trait
 /// for integration with the global periodic flushing.
 struct ConsoleScheduler {

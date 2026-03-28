@@ -24,6 +24,7 @@ bincode = "1.3"
 default = []
 tcp-server = ["tokio"]
 tokio-scheduler = ["tokio"]
+tokio-reload = ["tokio"]
 
 [dev-dependencies]
 regex = "1.10"

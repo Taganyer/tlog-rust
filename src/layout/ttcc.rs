@@ -40,6 +40,10 @@ impl Layout for TTCCLayout {
             record.message()
         )
     }
+
+    fn clone_box(&self) -> Box<dyn Layout> {
+        Box::new(self.clone())
+    }
 }
 
 #[cfg(test)]

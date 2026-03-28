@@ -17,6 +17,16 @@ pub trait Layout: Send + Sync {
     /// # Returns
     /// The formatted log string.
     fn format(&self, record: &LogRecord) -> String;
+
+    /// Clone this layout into a boxed trait object.
+    fn clone_box(&self) -> Box<dyn Layout>;
+}
+
+/// Implement Clone for Box<dyn Layout>.
+impl Clone for Box<dyn Layout> {
+    fn clone(&self) -> Self {
+        self.clone_box()
+    }
 }
 
 mod simple;

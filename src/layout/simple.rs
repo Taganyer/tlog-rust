@@ -26,6 +26,10 @@ impl Layout for SimpleLayout {
     fn format(&self, record: &LogRecord) -> String {
         format!("{} - {}", record.level(), record.message())
     }
+
+    fn clone_box(&self) -> Box<dyn Layout> {
+        Box::new(self.clone())
+    }
 }
 
 #[cfg(test)]

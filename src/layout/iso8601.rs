@@ -28,6 +28,10 @@ impl Layout for ISO8601TimeLayout {
         let formatted_time = timestamp.format("%Y-%m-%dT%H:%M:%S").to_string();
         format!("{} {}", formatted_time, record.message())
     }
+
+    fn clone_box(&self) -> Box<dyn Layout> {
+        Box::new(self.clone())
+    }
 }
 
 #[cfg(test)]

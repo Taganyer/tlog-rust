@@ -322,6 +322,10 @@ impl Layout for PatternLayout {
         }
         output
     }
+
+    fn clone_box(&self) -> Box<dyn Layout> {
+        Box::new(self.clone())
+    }
 }
 
 

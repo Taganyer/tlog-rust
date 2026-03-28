@@ -19,6 +19,7 @@ pub mod error;
 pub mod level;
 pub mod layout;
 pub mod logger;
+pub mod manager;
 pub mod record;
 pub mod scheduler;
 pub mod appender;
@@ -42,6 +43,7 @@ pub use appender::{
     TcpAppender,
     TcpAppenderScheduler,
 };
+pub use manager::LogManager;
 
 // Verify all types are Send + Sync
 #[allow(dead_code)]

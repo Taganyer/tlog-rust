@@ -44,10 +44,12 @@ pub trait Appender: Send + Sync {
     }
 }
 
+mod callback;
 mod console;
 mod rolling_file;
 mod tcp;
 
+pub use callback::{CallbackAppender, LogCallback};
 pub use console::{ConsoleAppender, ConsoleTarget};
 pub use rolling_file::{
     RollingFile,
